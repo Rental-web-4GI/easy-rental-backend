@@ -445,6 +445,9 @@ public class AuthUseCaseImpl implements AuthUseCase {
     // ensuite le fix accountType='FREELANCE' du registerFreelance.
     @Transactional(noRollbackFor = ValidationException.class)
     public Mono<OrganizationEntity> registerOrganization(OrgRegisterRequest request) {
+        if (request.orgName() == null || request.orgName().isBlank()) {
+            return Mono.error(new ValidationException("Le nom de l'organisation est obligatoire."));
+        }
         Mono<OrganizationEntity> flow = kernelProperties.isIntegrationEnabled()
                 ? kernelRegisterOrganization(request)
                 : localRegisterOrganization(request);
