@@ -16,7 +16,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public class KernelClientProperties {
 
     private boolean integrationEnabled = false;
-    private String baseUrl = "https://kernel-core.yowyob.com/kernel-api";
+    private String baseUrl = "https://kernel-core-dev.yowyob.com/kernel-api";
     private String clientId = "";
     private String apiKey = "";
     private String tenantId = "11111111-1111-1111-1111-111111111111";

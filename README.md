@@ -185,7 +185,7 @@ set -a && source kernel-core.credentials.env && set +a
 | Variable | Description |
 |---|---|
 | `KERNEL_INTEGRATION_ENABLED` | `true` = délégation kernel, `false` = mode local (défaut) |
-| `KERNEL_BASE_URL` | URL kernel (défaut `https://kernel-core.yowyob.com`) |
+| `KERNEL_BASE_URL` | URL kernel (défaut `https://kernel-core-dev.yowyob.com/kernel-api`) |
 | `KERNEL_CLIENT_ID` | ClientApplication (`X-Client-Id`) |
 | `KERNEL_API_KEY` | Secret machine (`X-Api-Key`) |
 | `KERNEL_TENANT_ID` | UUID tenant (`X-Tenant-Id`) |

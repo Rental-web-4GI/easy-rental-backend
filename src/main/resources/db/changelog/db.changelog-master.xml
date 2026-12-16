@@ -472,5 +472,6 @@
     <include file="db/changelog/changes/37-conversations.xml"/>
     <include file="db/changelog/changes/38-disputes.xml"/>
     <include file="db/changelog/changes/39-dedup-active-subscriptions.xml"/>
+    <include file="db/changelog/changes/40-kernel-app-session.xml"/>
 
 </databaseChangeLog>

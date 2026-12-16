@@ -2,7 +2,7 @@
 # Confirme la vérification email kernel (lien /auth/verify-email cassé en prod).
 # Usage:
 #   ./scripts/kernel-verify-email.sh '<jwt_from_email_url>'
-#   ./scripts/kernel-verify-email.sh --url 'https://kernel-core.yowyob.com/auth/verify-email?token=...'
+#   ./scripts/kernel-verify-email.sh --url 'https://kernel-core-dev.yowyob.com/auth/verify-email?token=...'
 
 set -euo pipefail
 
@@ -26,7 +26,7 @@ fi
 
 if [[ -z "$TOKEN" || "$TOKEN" == "--url" ]]; then
   echo "Usage: $0 '<verification_jwt>'"
-  echo "   ou: $0 --url 'https://kernel-core.yowyob.com/auth/verify-email?token=...'"
+  echo "   ou: $0 --url 'https://kernel-core-dev.yowyob.com/auth/verify-email?token=...'"
   exit 1
 fi
 
