@@ -17,6 +17,11 @@ public class KernelClientProperties {
 
     private boolean integrationEnabled = false;
     private String baseUrl = "https://kernel-core-dev.yowyob.com/kernel-api";
+    /**
+     * Si renseignée, remplace {@code baseUrl}. Sert en prod : le docker-compose yowyob fixe
+     * KERNEL_BASE_URL sur l'ancien Kernel et n'est pas modifiable depuis ce dépôt.
+     */
+    private String baseUrlOverride = "";
     private String clientId = "";
     private String apiKey = "";
     private String tenantId = "11111111-1111-1111-1111-111111111111";
@@ -28,11 +33,17 @@ public class KernelClientProperties {
     private int fileUploadTimeoutMs = 300000;
     private int fileUploadMaxBytes = 16 * 1024 * 1024;
 
+    /** URL effective du Kernel : {@code baseUrlOverride} si renseignée, sinon {@code baseUrl}. */
+    public String getBaseUrl() {
+        return baseUrlOverride != null && !baseUrlOverride.isBlank() ? baseUrlOverride : baseUrl;
+    }
+
     public String resolvedJwksUri() {
         if (jwksUri != null && !jwksUri.isBlank()) {
             return jwksUri;
         }
-        String base = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+        String effective = getBaseUrl();
+        String base = effective.endsWith("/") ? effective.substring(0, effective.length() - 1) : effective;
         return base + "/.well-known/jwks.json";
     }
 }

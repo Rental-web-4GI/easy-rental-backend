@@ -57,7 +57,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * Si le refresh token est refusé (400/401), la session est effacée et le provider passe
  * en {@link Status#MFA_REQUIRED} sans redemander de code.
  *
- * <p>Rien ne part vers le Kernel si {@code kernel.integration.enabled=false}.
+ * <p>Rien ne part vers le Kernel si {@code kernel.integration-enabled=false}.
  * Aucun jeton n'est jamais logué.</p>
  */
 @Service
@@ -66,7 +66,7 @@ public class KernelAppTokenProvider {
 
     /** État de la session applicative. */
     public enum Status {
-        /** {@code kernel.integration.enabled=false} : aucun appel Kernel. */
+        /** {@code kernel.integration-enabled=false} : aucun appel Kernel. */
         DISABLED,
         /** Identifiants admin Kernel absents et aucune session persistée. */
         UNCONFIGURED,
@@ -624,7 +624,7 @@ public class KernelAppTokenProvider {
     private Optional<ValidationException> checkUsable() {
         if (!kernelProperties.isIntegrationEnabled()) {
             return Optional.of(new ValidationException(
-                    "KERNEL_DISABLED: l'intégration Kernel est désactivée (kernel.integration.enabled=false)."));
+                    "KERNEL_DISABLED: l'intégration Kernel est désactivée (kernel.integration-enabled=false)."));
         }
         return Optional.empty();
     }
