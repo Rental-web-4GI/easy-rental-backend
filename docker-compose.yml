@@ -78,7 +78,7 @@ services:
       - "8081:8081"
     environment:
       SPRING_PROFILES_ACTIVE: docker
-      JWT_SECRET: ${JWT_SECRET:-7KyhCtwGUvIoqcxTCabQGm3FJ/F6LfCy9nmOg3hy+WA=}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET requis dans .env}
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: 6379
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
@@ -87,10 +87,10 @@ services:
       KERNEL_INTEGRATION_ENABLED: "true"
       KERNEL_BASE_URL: ${KERNEL_BASE_URL:-https://kernel-core.yowyob.com/kernel-api}
       KERNEL_CLIENT_ID: ${KERNEL_CLIENT_ID:-prod-platform-backend}
-      KERNEL_API_KEY: ${KERNEL_API_KEY:-VbWi225xzYPoD8rQ2FRniTAqkylh34XYeWxa9HCU}
+      KERNEL_API_KEY: ${KERNEL_API_KEY:?KERNEL_API_KEY requis dans .env}
       # ---- Kernel admin (obtention du jeton applicatif) ----
-      KERNEL_ADMIN_USERNAME: ${KERNEL_ADMIN_USERNAME:-platform-admin}
-      KERNEL_ADMIN_PASSWORD: ${KERNEL_ADMIN_PASSWORD:-281kFEOhFYuj7n9cfgGp}
+      KERNEL_ADMIN_USERNAME: ${KERNEL_ADMIN_USERNAME:-}
+      KERNEL_ADMIN_PASSWORD: ${KERNEL_ADMIN_PASSWORD:-}
       KERNEL_TENANT_ID: ${KERNEL_TENANT_ID:-11111111-1111-1111-1111-111111111111}
       # ---- Support / console URLs ----
       SUPPORT_ADMIN_EMAIL: ${SUPPORT_ADMIN_EMAIL:-rentalreseau01@gmail.com}
