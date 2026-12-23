@@ -1,6 +1,7 @@
 package com.yowyob.easyrental.modules.organization.dto;
 
 import com.fasterxml.jackson.annotation.JsonAlias;
+import com.yowyob.easyrental.shared.utils.PhoneNumbers;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -8,7 +9,8 @@ import jakarta.validation.constraints.Pattern;
 /**
  * DTO pour la mise à jour des informations de l'organisation.
  * Validations spécifiques au Cameroun (OHADA) :
- *  - Téléphone : 9 chiffres (ex: 678123456)
+ *  - Téléphone : mobile ou fixe camerounais, saisie souple ; normalisé en E.164 ({@code +237…}) par
+ *    {@link PhoneNumbers} dans le cas d'usage (le motif ne fait que filtrer les caractères)
  *  - RCCM      : ex. RC/DLA/2020/B/1234
  *  - NIU       : ex. M000123456789A (14 chars : M ou P, 12 chiffres, 1 lettre maj)
  *
@@ -31,10 +33,7 @@ public record OrgUpdateDTO(
     @NotNull
     String region,
     @NotNull
-    @Pattern(
-        regexp = "^[0-9]{9}$",
-        message = "Le numéro de téléphone doit contenir exactement 9 chiffres (ex: 678123456)"
-    )
+    @Pattern(regexp = PhoneNumbers.LENIENT_PATTERN, message = PhoneNumbers.LENIENT_MESSAGE)
     String phone,
     @NotNull
     @Email

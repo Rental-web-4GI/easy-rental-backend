@@ -96,7 +96,8 @@ class KernelAgencyPushServiceTest {
                 .containsEntry("code", "AG-1234")
                 .containsEntry("name", "Agence Bonapriso")
                 .containsEntry("city", "Douala")
-                .containsEntry("phone", "699112233")
+                // Ancienne valeur locale (9 chiffres) envoyée au Kernel au format international.
+                .containsEntry("phone", "+237699112233")
                 .containsEntry("email", "bonapriso@kmer-auto.cm")
                 .containsEntry("location", "Rue Njo-Njo")
                 .doesNotContainKey("address");

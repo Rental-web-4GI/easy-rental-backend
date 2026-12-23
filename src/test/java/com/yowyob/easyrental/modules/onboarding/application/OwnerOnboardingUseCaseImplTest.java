@@ -20,6 +20,7 @@ import com.yowyob.easyrental.modules.onboarding.dto.VerificationCodeRequest;
 import com.yowyob.easyrental.modules.organization.domain.OrganizationEntity;
 import com.yowyob.easyrental.modules.organization.domain.port.out.OrganizationRepositoryPort;
 import com.yowyob.easyrental.shared.exception.HttpStatusException;
+import com.yowyob.easyrental.shared.utils.PhoneNumbers;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -115,11 +116,28 @@ class OwnerOnboardingUseCaseImplTest {
 
     @Test
     void telephone_numeroInvalide_400SansAppel() {
-        StepVerifier.create(asOwner(useCase.requestPhoneCode(new PhoneVerificationRequest("690000000"))))
+        // « 690000000 » est désormais accepté (complété en +237) : on teste un fixe et un numéro étranger,
+        // refusés car le code part par SMS sur un mobile camerounais.
+        StepVerifier.create(asOwner(useCase.requestPhoneCode(new PhoneVerificationRequest("222123456"))))
+                .expectErrorMatches(ex -> ex instanceof HttpStatusException h
+                        && h.getStatus() == HttpStatus.BAD_REQUEST
+                        && ex.getMessage().contains("fixes"))
+                .verify();
+        StepVerifier.create(asOwner(useCase.requestPhoneCode(new PhoneVerificationRequest("+33612345678"))))
                 .expectErrorMatches(ex -> ex instanceof HttpStatusException h
                         && h.getStatus() == HttpStatus.BAD_REQUEST)
                 .verify();
         verify(kernelPort, never()).requestPhoneVerification(any(), any());
+    }
+
+    @Test
+    void telephone_numeroLocal_completeEnE164() {
+        when(kernelPort.requestPhoneVerification(any(), eq("+237690000045")))
+                .thenReturn(Mono.just(new OtpChallenge("chal-2", 300)));
+
+        asOwner(useCase.requestPhoneCode(new PhoneVerificationRequest("690 00 00 45"))).block();
+
+        verify(kernelPort).requestPhoneVerification(any(), eq("+237690000045"));
     }
 
     @Test
@@ -402,7 +420,8 @@ class OwnerOnboardingUseCaseImplTest {
 
     @Test
     void masquageDuNumero() {
-        assertThat(OwnerOnboardingUseCaseImpl.maskPhone("+237690000045")).isEqualTo("+2376******45");
-        assertThat(OwnerOnboardingUseCaseImpl.normalizePhone("00237 690-00-00-45")).isEqualTo("+237690000045");
+        assertThat(PhoneNumbers.mask("+237690000045")).isEqualTo("+2376******45");
+        assertThat(PhoneNumbers.normalize("00237 690-00-00-45", PhoneNumbers.Kind.MOBILE_CM))
+                .contains("+237690000045");
     }
 }

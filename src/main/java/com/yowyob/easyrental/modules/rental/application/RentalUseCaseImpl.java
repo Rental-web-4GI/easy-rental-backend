@@ -42,6 +42,7 @@ import com.yowyob.easyrental.shared.enums.NotificationResourceType;
 import com.yowyob.easyrental.shared.enums.PaymentMethod;
 import com.yowyob.easyrental.shared.enums.RentalStatus;
 import com.yowyob.easyrental.shared.enums.ResourceType;
+import com.yowyob.easyrental.shared.utils.PhoneNumbers;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -112,8 +113,18 @@ public class RentalUseCaseImpl implements RentalUseCase {
             });
     }
 
+    /** Libellé du champ dans les messages d'erreur de téléphone. */
+    private static final String CLIENT_PHONE_LABEL = "Téléphone du client";
+
     @Transactional
-    public Mono<RentalInitResponse> initiateRental(UUID clientId, RentalInitRequest request) {
+    public Mono<RentalInitResponse> initiateRental(UUID clientId, RentalInitRequest rawRequest) {
+        // Téléphone client : camerounais ou étranger, enregistré en E.164 (400 si invalide).
+        return Mono.fromCallable(() -> rawRequest.withClientPhone(
+                        PhoneNumbers.require(rawRequest.clientPhone(), PhoneNumbers.Kind.ANY, CLIENT_PHONE_LABEL)))
+            .flatMap(request -> initiateRentalNormalized(clientId, request));
+    }
+
+    private Mono<RentalInitResponse> initiateRentalNormalized(UUID clientId, RentalInitRequest request) {
         return validateRentalWindow(request.startDate(), request.endDate())
             .then(Mono.defer(() -> authUserPort.findById(clientId)))
             .switchIfEmpty(Mono.error(new ResourceNotFoundException("Client not found")))
@@ -258,7 +269,13 @@ public class RentalUseCaseImpl implements RentalUseCase {
 
     // Création directe par l'agence (Walk-in) avec les nouveaux champs
     @Transactional
-    public Mono<RentalInitResponse> createAgencyRental(UUID agencyId, AgencyRentalRequest request) {
+    public Mono<RentalInitResponse> createAgencyRental(UUID agencyId, AgencyRentalRequest rawRequest) {
+        return Mono.fromCallable(() -> rawRequest.withClientPhone(
+                        PhoneNumbers.require(rawRequest.clientPhone(), PhoneNumbers.Kind.ANY, CLIENT_PHONE_LABEL)))
+            .flatMap(request -> createAgencyRentalNormalized(agencyId, request));
+    }
+
+    private Mono<RentalInitResponse> createAgencyRentalNormalized(UUID agencyId, AgencyRentalRequest request) {
         return validateRentalWindow(request.startDate(), request.endDate())
             .then(Mono.defer(() -> vehicleRepository.findById(request.vehicleId())))
             .filter(v -> v.getAgencyId().equals(agencyId))

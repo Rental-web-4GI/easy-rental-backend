@@ -35,6 +35,7 @@ import com.yowyob.easyrental.shared.events.AuditEvent;
 import com.yowyob.easyrental.shared.exception.HttpStatusException;
 import com.yowyob.easyrental.shared.exception.ValidationException;
 import com.yowyob.easyrental.shared.security.JwtUtil;
+import com.yowyob.easyrental.shared.utils.PhoneNumbers;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -688,7 +689,15 @@ public class AuthUseCaseImpl implements AuthUseCase {
     }
 
     @Override
-    public Mono<OrganizationEntity> registerFreelance(RegisterFreelanceRequest request) {
+    public Mono<OrganizationEntity> registerFreelance(RegisterFreelanceRequest rawRequest) {
+        // Téléphone du freelance (porté par son organisation et son agence) : mobile ou fixe camerounais,
+        // facultatif, enregistré en E.164 (400 si invalide).
+        return Mono.fromCallable(() -> rawRequest.withPhone(PhoneNumbers.normalizeOptional(
+                        rawRequest.phone(), PhoneNumbers.Kind.CM, "Téléphone")))
+                .flatMap(this::registerFreelanceNormalized);
+    }
+
+    private Mono<OrganizationEntity> registerFreelanceNormalized(RegisterFreelanceRequest request) {
         Mono<OrganizationEntity> flow;
         if (kernelProperties.isIntegrationEnabled()) {
             flow = kernelRegisterOwner(request.firstname(), request.lastname(), request.email(), request.password(),

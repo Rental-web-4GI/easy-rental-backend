@@ -20,6 +20,7 @@ import com.yowyob.easyrental.modules.onboarding.dto.PhoneVerificationRequest;
 import com.yowyob.easyrental.modules.onboarding.dto.VerificationCodeRequest;
 import com.yowyob.easyrental.modules.organization.domain.OrganizationEntity;
 import com.yowyob.easyrental.modules.organization.domain.port.out.OrganizationRepositoryPort;
+import com.yowyob.easyrental.shared.utils.PhoneNumbers;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
@@ -27,7 +28,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Function;
-import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -49,7 +49,6 @@ public class OwnerOnboardingUseCaseImpl implements OwnerOnboardingUseCase {
 
     /** Borne de chaque lecture Kernel du calcul de l'état (l'état reste calculable sans elles). */
     static final Duration STATUS_CALL_TIMEOUT = Duration.ofSeconds(10);
-    private static final Pattern E164 = Pattern.compile("^\\+[1-9]\\d{7,14}$");
     private static final String CODE_INVALID = "Code invalide ou expiré.";
     private static final String CODE_EXPIRED = "Code expiré : demandez un nouveau code.";
 
@@ -142,11 +141,14 @@ public class OwnerOnboardingUseCaseImpl implements OwnerOnboardingUseCase {
 
     @Override
     public Mono<ChallengeResponse> requestPhoneCode(PhoneVerificationRequest request) {
-        String phone = normalizePhone(request != null ? request.phone() : null);
-        if (phone == null) {
+        // Le code part par SMS : seul un mobile camerounais est accepté, envoyé au Kernel en E.164.
+        String raw = request != null ? request.phone() : null;
+        Optional<String> invalid = PhoneNumbers.validate(raw, PhoneNumbers.Kind.MOBILE_CM);
+        if (invalid.isPresent()) {
             return Mono.error(OnboardingErrors.of(HttpStatus.BAD_REQUEST,
-                    "Numéro de téléphone invalide : format international attendu, par exemple +2376XXXXXXXX."));
+                    "Numéro de mobile invalide : " + invalid.get()));
         }
+        String phone = PhoneNumbers.normalize(raw, PhoneNumbers.Kind.MOBILE_CM).orElseThrow();
         return kernelReady().then(currentOwner())
                 .flatMap(user -> requireSystem(user)
                         .flatMap(session -> kernelPort.requestPhoneVerification(session, phone))
@@ -157,7 +159,7 @@ public class OwnerOnboardingUseCaseImpl implements OwnerOnboardingUseCase {
                             challenges.put(user.getEmail(), Purpose.PHONE, challenge.challengeToken(), phone,
                                     challenge.expiresInSeconds());
                             log.info("[owner-onboarding] code SMS envoyé au {} pour le propriétaire {}",
-                                    maskPhone(phone), user.getId());
+                                    PhoneNumbers.mask(phone), user.getId());
                             return new ChallengeResponse(challenge.expiresInSeconds());
                         }));
     }
@@ -255,7 +257,8 @@ public class OwnerOnboardingUseCaseImpl implements OwnerOnboardingUseCase {
         payload.put("type", "BUSINESS");
         payload.put("isIndividual", OwnerKind.fromAccountType(user.getAccountType()) == OwnerKind.FREELANCE);
         payload.put("isActive", true);
-        putIfText(payload, "contactPhone", phone);
+        // Format international attendu par le Kernel (+237…).
+        putIfText(payload, "contactPhone", PhoneNumbers.toE164OrRaw(phone));
         putIfText(payload, "niu", request.niu());
         putIfText(payload, "tradeRegistryNumber", request.rccm());
         putIfText(payload, "businessAddress", request.businessAddress());
@@ -362,26 +365,6 @@ public class OwnerOnboardingUseCaseImpl implements OwnerOnboardingUseCase {
         return sessions.accountLevel(user.getEmail())
                 .flatMap(session -> session.map(Mono::just)
                         .orElseGet(() -> Mono.error(OnboardingErrors.sessionExpired())));
-    }
-
-    /** Format international : espaces, points, tirets et parenthèses retirés ; « 00 » → « + ». */
-    static String normalizePhone(String raw) {
-        if (raw == null) {
-            return null;
-        }
-        String phone = raw.replaceAll("[\\s.()\\-]", "");
-        if (phone.startsWith("00")) {
-            phone = "+" + phone.substring(2);
-        }
-        return E164.matcher(phone).matches() ? phone : null;
-    }
-
-    /** Numéro masqué pour les journaux ({@code +2376*****45}). */
-    static String maskPhone(String phone) {
-        if (phone == null || phone.length() < 7) {
-            return "***";
-        }
-        return phone.substring(0, 5) + "*".repeat(phone.length() - 7) + phone.substring(phone.length() - 2);
     }
 
     private static String cleanCode(VerificationCodeRequest request) {

@@ -8,6 +8,7 @@ import com.yowyob.easyrental.modules.agency.domain.AgencyEntity;
 import com.yowyob.easyrental.modules.agency.domain.port.out.AgencyRepositoryPort;
 import com.yowyob.easyrental.modules.auth.domain.port.out.UserRepositoryPort;
 import com.yowyob.easyrental.modules.organization.domain.OrganizationEntity;
+import com.yowyob.easyrental.shared.utils.PhoneNumbers;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
@@ -103,7 +104,8 @@ public class KernelAgencyPushService {
         payload.put("longName", agency.getName());
         putIfText(payload, "city", agency.getCity());
         putIfText(payload, "country", agency.getCountry());
-        putIfText(payload, "phone", agency.getPhone());
+        // Format international attendu par le Kernel (+237…) ; une ancienne valeur illisible part telle quelle.
+        putIfText(payload, "phone", PhoneNumbers.toE164OrRaw(agency.getPhone()));
         putIfText(payload, "email", agency.getEmail());
         // Le Kernel appelle l'adresse « location » (pas de champ « address » dans UpdateAgencyRequest).
         putIfText(payload, "location", agency.getAddress());

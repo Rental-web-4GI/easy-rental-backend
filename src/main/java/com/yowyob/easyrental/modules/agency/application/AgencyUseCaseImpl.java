@@ -15,6 +15,7 @@ import com.yowyob.easyrental.modules.organization.domain.OrganizationEntity;
 import com.yowyob.easyrental.modules.organization.domain.port.out.OrganizationRepositoryPort;
 import com.yowyob.easyrental.modules.subscription.domain.port.out.SubscriptionPlanRepositoryPort;
 import com.yowyob.easyrental.shared.events.AuditEvent;
+import com.yowyob.easyrental.shared.utils.PhoneNumbers;
 import com.yowyob.easyrental.modules.agency.domain.port.in.AgencyUseCase;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
@@ -45,8 +46,21 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
     private final com.yowyob.easyrental.modules.rating.domain.port.in.RatingUseCase ratingUseCase;
     private final KernelAgencyPushService kernelAgencyPushService;
 
+    /** Libellé du champ dans les messages d'erreur de téléphone. */
+    private static final String PHONE_LABEL = "Téléphone de l'agence";
+
     @Transactional
-    public Mono<AgencyResponseDTO> createAgency(UUID orgId, AgencyRequestDTO request) {
+    public Mono<AgencyResponseDTO> createAgency(UUID orgId, AgencyRequestDTO rawRequest) {
+        // Téléphone d'agence : mobile ou fixe camerounais, enregistré en E.164 (400 si invalide).
+        return Mono.fromCallable(() -> {
+                    String phone = PhoneNumbers.normalizeOptional(rawRequest.phone(), PhoneNumbers.Kind.CM,
+                            PHONE_LABEL);
+                    return Objects.equals(phone, rawRequest.phone()) ? rawRequest : rawRequest.withPhone(phone);
+                })
+            .flatMap(request -> createAgencyNormalized(orgId, request));
+    }
+
+    private Mono<AgencyResponseDTO> createAgencyNormalized(UUID orgId, AgencyRequestDTO request) {
         return organizationRepository.findById(Objects.requireNonNull(orgId))
             .switchIfEmpty(Mono.error(new RuntimeException("Organisation non trouvée")))
             .flatMap(org -> {
@@ -140,7 +154,7 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
         }
         String phone = KernelResponseSupport.textOrNull(kernelNode, "phone");
         if (phone != null) {
-            agency.setPhone(phone);
+            agency.setPhone(PhoneNumbers.toE164OrRaw(phone));
         }
         String email = KernelResponseSupport.textOrNull(kernelNode, "email");
         if (email != null) {
@@ -383,7 +397,9 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
                         existing.setCity(request.city());
                     }
                     if(request.phone() != null) {
-                        existing.setPhone(request.phone());
+                        // Revalidé seulement s'il change : une ancienne valeur en base ne bloque pas la fiche.
+                        existing.setPhone(PhoneNumbers.normalizeUpdate(request.phone(), existing.getPhone(),
+                                PhoneNumbers.Kind.CM, PHONE_LABEL));
                     }
                     if(request.email() != null) {
                         existing.setEmail(request.email());

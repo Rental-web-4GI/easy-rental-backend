@@ -13,6 +13,7 @@ import com.yowyob.easyrental.modules.subscription.domain.SubscriptionPlanEntity;
 import com.yowyob.easyrental.modules.subscription.domain.port.in.SubscriptionUseCase;
 import com.yowyob.easyrental.modules.subscription.domain.port.out.SubscriptionPlanRepositoryPort;
 import com.yowyob.easyrental.shared.exception.ValidationException;
+import com.yowyob.easyrental.shared.utils.PhoneNumbers;
 import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
@@ -317,7 +318,7 @@ public class KernelOwnerOrganizationSyncService {
         }
         String phone = firstText(node, "phone");
         if (phone != null) {
-            agency.setPhone(phone);
+            agency.setPhone(PhoneNumbers.toE164OrRaw(phone));
         }
         String email = firstText(node, "email");
         if (email != null) {

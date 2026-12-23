@@ -16,6 +16,7 @@ import com.yowyob.easyrental.modules.organization.dto.OrgUpdateDTO;
 import com.yowyob.easyrental.modules.subscription.domain.port.in.SubscriptionUseCase;
 import com.yowyob.easyrental.modules.subscription.domain.port.out.SubscriptionPlanRepositoryPort;
 import com.yowyob.easyrental.shared.exception.ValidationException;
+import com.yowyob.easyrental.shared.utils.PhoneNumbers;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -184,7 +185,9 @@ public class KernelLocalOrganizationLinkService {
             org.setRegion(request.region());
         }
         if (hasText(request.phone())) {
-            org.setPhone(request.phone());
+            // Mobile ou fixe camerounais, en E.164 (400 si invalide).
+            org.setPhone(PhoneNumbers.normalizeUpdate(request.phone(), org.getPhone(), PhoneNumbers.Kind.CM,
+                    "Téléphone de l'organisation"));
         }
         if (hasText(request.email())) {
             org.setEmail(request.email());

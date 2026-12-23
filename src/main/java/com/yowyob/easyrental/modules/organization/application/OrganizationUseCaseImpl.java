@@ -24,6 +24,7 @@ import com.yowyob.easyrental.kernel.infrastructure.adapter.KernelOrganizationAda
 import com.yowyob.easyrental.kernel.security.KernelAuthenticationToken;
 import com.yowyob.easyrental.modules.audit.domain.port.in.AuditUseCase;
 import com.yowyob.easyrental.shared.exception.ValidationException;
+import com.yowyob.easyrental.shared.utils.PhoneNumbers;
 import com.yowyob.easyrental.modules.auth.domain.UserEntity;
 import com.yowyob.easyrental.modules.auth.domain.port.out.UserRepositoryPort;
 import com.yowyob.easyrental.modules.organization.domain.OrganizationEntity;
@@ -44,6 +45,9 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class OrganizationUseCaseImpl implements OrganizationUseCase {
+
+    /** Libellé du champ dans les messages d'erreur de téléphone. */
+    private static final String ORG_PHONE_LABEL = "Téléphone de l'organisation";
 
     private final OrganizationRepositoryPort organizationRepository;
     private final SubscriptionPlanRepositoryPort planRepository;
@@ -101,10 +105,13 @@ public class OrganizationUseCaseImpl implements OrganizationUseCase {
     }
 
     private Mono<OrgResponseDTO> createOrganizationForOwner(UserEntity user, OrgUpdateDTO request) {
-        if (kernelProperties.isIntegrationEnabled()) {
-            return kernelCompleteOnboarding(user, request);
-        }
-        return localCompleteOnboarding(user, request);
+        // Téléphone vérifié avant toute création (Kernel compris) : 400 clair plutôt qu'une organisation
+        // créée à moitié.
+        return Mono.fromRunnable(() -> PhoneNumbers.normalizeOptional(request.phone(), PhoneNumbers.Kind.CM,
+                        ORG_PHONE_LABEL))
+                .then(Mono.defer(() -> kernelProperties.isIntegrationEnabled()
+                        ? kernelCompleteOnboarding(user, request)
+                        : localCompleteOnboarding(user, request)));
     }
 
     private Mono<OrgResponseDTO> localCompleteOnboarding(UserEntity user, OrgUpdateDTO request) {
@@ -277,7 +284,9 @@ public class OrganizationUseCaseImpl implements OrganizationUseCase {
             org.setRegion(request.region());
         }
         if (hasText(request.phone())) {
-            org.setPhone(request.phone());
+            // Mobile ou fixe camerounais, en E.164 ; revalidé seulement s'il change (ancienne valeur tolérée).
+            org.setPhone(PhoneNumbers.normalizeUpdate(request.phone(), org.getPhone(), PhoneNumbers.Kind.CM,
+                    ORG_PHONE_LABEL));
         }
         if (hasText(request.email())) {
             org.setEmail(request.email());
@@ -335,7 +344,8 @@ public class OrganizationUseCaseImpl implements OrganizationUseCase {
                                     org.setDescription(request.description());
                                 }
                                 if (hasText(request.phone())) {
-                                    org.setPhone(request.phone());
+                                    org.setPhone(PhoneNumbers.normalizeUpdate(request.phone(), org.getPhone(),
+                                            PhoneNumbers.Kind.CM, ORG_PHONE_LABEL));
                                 }
                                 if (hasText(request.email())) {
                                     org.setEmail(request.email());

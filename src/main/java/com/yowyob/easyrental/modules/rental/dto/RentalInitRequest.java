@@ -14,4 +14,10 @@ public record RentalInitRequest(
     @NotNull @JsonAlias("rental_type") RentalType rentalType,
     @NotNull @JsonAlias("client_phone") String clientPhone,
     @JsonAlias("redeem_points") Integer redeemPoints
-) {}
+) {
+
+    /** Copie avec un autre téléphone client (numéro normalisé en E.164 par le cas d'usage). */
+    public RentalInitRequest withClientPhone(String phone) {
+        return new RentalInitRequest(vehicleId, driverId, startDate, endDate, rentalType, phone, redeemPoints);
+    }
+}

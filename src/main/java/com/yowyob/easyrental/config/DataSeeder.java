@@ -146,7 +146,7 @@ public class DataSeeder implements CommandLineRunner {
                                 .description("Leader de la location de véhicules au Cameroun. Service premium.")
                                 .ownerId(savedOwner.getId())
                                 .email(email)
-                                .phone("+237 699 00 00 00")
+                                .phone("+237699000000")
                                 .address("Boulevard de la Liberté, Akwa")
                                 .city("Douala")
                                 .country("CM")
@@ -257,7 +257,7 @@ public class DataSeeder implements CommandLineRunner {
                             .country("CM")
                             .region(city.equals("Douala") ? "Littoral" : "Centre")
                             .email(email)
-                            .phone("+237 677 55 00 " + (city.equals("Douala") ? "01" : "02"))
+                            .phone("+2376775500" + (city.equals("Douala") ? "01" : "02"))
                             .is24Hours(true)
                             .latitude(city.equals("Douala") ? 4.0511 : 3.8480)
                             .longitude(city.equals("Douala") ? 9.7679 : 11.5021)
@@ -454,7 +454,8 @@ public class DataSeeder implements CommandLineRunner {
             .flatMap(i -> {
                 String fname = firstnames[i % firstnames.length];
                 String lname = lastnames[i % lastnames.length];
-                String phone = "+237 6" + (90000000 + i) + agency.getCity().length(); // Rendre unique par agence
+                // E.164 (+2376XXXXXXXX), unique par agence : 6 9 + longueur de la ville + 6 chiffres.
+                String phone = String.format("+23769%d%06d", agency.getCity().length() % 10, i);
 
                 // Vérification basique (on pourrait vérifier par tel, mais ici on try/catch)
                 DriverEntity driver = DriverEntity.builder()
