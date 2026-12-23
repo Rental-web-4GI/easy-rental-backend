@@ -340,6 +340,10 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
                     if (isBlank(agency.getEmail()) && org != null && !isBlank(org.getEmail())) {
                         agency.setEmail(org.getEmail());
                     }
+                    // Même principe pour le logo : celui de l'organisation à défaut de logo d'agence.
+                    if (isBlank(agency.getLogoUrl()) && org != null && !isBlank(org.getLogoUrl())) {
+                        agency.setLogoUrl(org.getLogoUrl());
+                    }
                     String accountType = org == null || isBlank(org.getAccountType()) ? null : org.getAccountType();
                     return agencyMapper.toDto(
                             agency,

@@ -194,13 +194,13 @@ class AgencyUseCaseImplTest {
     }
 
     @Test
-    void agencyWithoutEmailShouldDisplayOrganizationEmailNotManagerEmail() {
+    void agencyWithoutEmailOrLogoShouldDisplayOrganizationOnes() {
         UUID id = UUID.randomUUID();
         UUID orgId = UUID.randomUUID();
         AgencyEntity entity = AgencyEntity.builder()
                 .id(id).organizationId(orgId).name("Akwa").email(" ").managerId(UUID.randomUUID()).build();
         OrganizationEntity org = OrganizationEntity.builder()
-                .id(orgId).email("contact@kmer-auto.cm").accountType("COMPANY").build();
+                .id(orgId).email("contact@kmer-auto.cm").logoUrl("media/org-logo.png").accountType("COMPANY").build();
         when(agencyRepository.findById(id)).thenReturn(Mono.just(entity));
         when(organizationRepository.findById(orgId)).thenReturn(Mono.just(org));
         when(agencyMapper.toDto(any(), any(), any(), any())).thenReturn(mock(AgencyResponseDTO.class));
@@ -212,15 +212,17 @@ class AgencyUseCaseImplTest {
         ArgumentCaptor<AgencyEntity> captor = ArgumentCaptor.forClass(AgencyEntity.class);
         verify(agencyMapper).toDto(captor.capture(), eq("COMPANY"), any(), any());
         assertThat(captor.getValue().getEmail()).isEqualTo("contact@kmer-auto.cm");
+        assertThat(captor.getValue().getLogoUrl()).isEqualTo("media/org-logo.png");
     }
 
     @Test
-    void agencyOwnEmailShouldBeKept() {
+    void agencyOwnEmailAndLogoShouldBeKept() {
         UUID id = UUID.randomUUID();
         UUID orgId = UUID.randomUUID();
         AgencyEntity entity = AgencyEntity.builder()
-                .id(id).organizationId(orgId).name("Akwa").email("akwa@kmer-auto.cm").build();
-        OrganizationEntity org = OrganizationEntity.builder().id(orgId).email("contact@kmer-auto.cm").build();
+                .id(id).organizationId(orgId).name("Akwa").email("akwa@kmer-auto.cm").logoUrl("media/akwa.png").build();
+        OrganizationEntity org = OrganizationEntity.builder()
+                .id(orgId).email("contact@kmer-auto.cm").logoUrl("media/org-logo.png").build();
         when(agencyRepository.findById(id)).thenReturn(Mono.just(entity));
         when(organizationRepository.findById(orgId)).thenReturn(Mono.just(org));
         when(agencyMapper.toDto(any(), any(), any(), any())).thenReturn(mock(AgencyResponseDTO.class));
@@ -230,5 +232,6 @@ class AgencyUseCaseImplTest {
                 .verifyComplete();
 
         assertThat(entity.getEmail()).isEqualTo("akwa@kmer-auto.cm");
+        assertThat(entity.getLogoUrl()).isEqualTo("media/akwa.png");
     }
 }
