@@ -203,12 +203,36 @@ class KernelAgencyPushServiceTest {
     }
 
     @Test
-    void payload_neContientPasLesChampsVides() {
+    void payload_neContientPasLesChampsVides() throws Exception {
         AgencyEntity sparse = AgencyEntity.builder().name("Agence").email(" ").phone(null).country(null).build();
+        JsonNode minimal = JSON.readTree("{\"id\":\"x\",\"code\":\"AG-1\"}");
 
-        Map<String, Object> payload = KernelAgencyPushService.buildUpdatePayload(sparse, "AG-1");
+        Map<String, Object> payload = KernelAgencyPushService.buildUpdatePayload(sparse, minimal);
 
-        assertThat(payload).containsOnlyKeys("code", "name", "shortName", "longName");
+        assertThat(payload).containsOnlyKeys("code", "name", "shortName", "longName", "agencyType");
+        assertThat(payload).containsEntry("agencyType", "BRANCH");
+    }
+
+    @Test
+    void payload_conserveLesChampsKernelNonGeresParRental() throws Exception {
+        // Le PATCH Kernel remplace l'agence entière : un champ omis serait effacé.
+        JsonNode kernel = JSON.readTree("""
+                {"id":"x","code":"AG-1","name":"Ancien","logoUri":"https://logo","isHeadquarter":true,
+                 "agencyType":"BRANCH","keywords":["a"],"active":true,"city":"Douala","tenantId":"t"}""");
+        AgencyEntity local = AgencyEntity.builder().name("Nouveau").city("Limbe").build();
+
+        Map<String, Object> payload = KernelAgencyPushService.buildUpdatePayload(local, kernel);
+
+        assertThat(payload)
+                .containsEntry("code", "AG-1")
+                .containsEntry("name", "Nouveau")
+                .containsEntry("city", "Limbe")
+                .containsEntry("logoUri", "https://logo")
+                .containsEntry("isHeadquarter", true)
+                .containsEntry("agencyType", "BRANCH")
+                .containsKey("keywords")
+                .doesNotContainKey("tenantId")
+                .doesNotContainKey("id");
     }
 
     private static JsonNode kernelAgency(UUID id, String code) throws Exception {

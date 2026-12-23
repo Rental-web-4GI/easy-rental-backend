@@ -11,6 +11,7 @@ import com.yowyob.easyrental.modules.organization.domain.OrganizationEntity;
 import com.yowyob.easyrental.shared.utils.PhoneNumbers;
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -59,8 +60,8 @@ public class KernelAgencyPushService {
             return Mono.just(agency);
         }
         return ownerContext(org)
-                .flatMap(ctx -> findKernelCode(org.getKernelOrganizationId(), agency.getKernelAgencyId(), ctx)
-                        .flatMap(code -> patch(org.getKernelOrganizationId(), agency, code, ctx)))
+                .flatMap(ctx -> findKernelAgency(org.getKernelOrganizationId(), agency.getKernelAgencyId(), ctx)
+                        .flatMap(node -> patch(org.getKernelOrganizationId(), agency, node, ctx)))
                 .switchIfEmpty(Mono.defer(() -> pending(agency, "session Kernel du propriétaire absente"
                         + " ou agence introuvable dans le Kernel")))
                 .onErrorResume(ex -> pending(agency, describe(ex)));
@@ -92,13 +93,37 @@ public class KernelAgencyPushService {
         if (kernelOrgId == null || agency.getKernelAgencyId() == null || !hasText(code)) {
             return pending(agency, "code Kernel de l'agence inconnu");
         }
-        return patch(kernelOrgId, agency, code, ownerContext);
+        return patch(kernelOrgId, agency, kernelNode, ownerContext);
     }
 
-    /** Corps {@code UpdateAgencyRequest} : champs que les synchronisations recopient depuis le Kernel. */
-    static Map<String, Object> buildUpdatePayload(AgencyEntity agency, String code) {
+    /**
+     * Champs de {@code UpdateAgencyRequest}. Vérifié sur le Kernel dev : le PATCH d'agence REMPLACE l'agence
+     * entière (un champ omis est effacé) et plante (500) sans {@code agencyType}. On part donc de l'agence
+     * telle que le Kernel la renvoie, puis on applique les champs modifiés dans Rental.
+     */
+    static final List<String> UPDATABLE_FIELDS = List.of(
+            "code", "ownerId", "managerId", "name", "location", "description", "transferable", "active",
+            "logoUri", "logoId", "shortName", "longName", "isIndividualBusiness", "isHeadquarter", "country",
+            "city", "latitude", "longitude", "openTime", "closeTime", "phone", "email", "whatsapp",
+            "greetingMessage", "averageRevenue", "capitalShare", "registrationNumber", "socialNetwork",
+            "taxNumber", "keywords", "isPublic", "isBusiness", "totalAffiliatedCustomers", "agencyType");
+
+    static final String DEFAULT_AGENCY_TYPE = "BRANCH";
+
+    /** Corps complet du PATCH : agence Kernel actuelle + champs Rental (nom, ville, téléphone, email, adresse…). */
+    static Map<String, Object> buildUpdatePayload(AgencyEntity agency, JsonNode kernelAgency) {
         Map<String, Object> payload = new HashMap<>();
-        payload.put("code", code);
+        if (kernelAgency != null && kernelAgency.isObject()) {
+            for (String field : UPDATABLE_FIELDS) {
+                JsonNode value = kernelAgency.get(field);
+                if (value != null && !value.isNull()) {
+                    payload.put(field, plain(value));
+                }
+            }
+        }
+        if (!payload.containsKey("agencyType")) {
+            payload.put("agencyType", DEFAULT_AGENCY_TYPE);
+        }
         payload.put("name", agency.getName());
         payload.put("shortName", agency.getName());
         payload.put("longName", agency.getName());
@@ -112,9 +137,10 @@ public class KernelAgencyPushService {
         return payload;
     }
 
-    private Mono<AgencyEntity> patch(UUID kernelOrgId, AgencyEntity agency, String code, KernelRequestContext ctx) {
+    private Mono<AgencyEntity> patch(
+            UUID kernelOrgId, AgencyEntity agency, JsonNode kernelAgency, KernelRequestContext ctx) {
         return kernelOrganizationAdapter
-                .updateAgency(kernelOrgId, agency.getKernelAgencyId(), buildUpdatePayload(agency, code), ctx)
+                .updateAgency(kernelOrgId, agency.getKernelAgencyId(), buildUpdatePayload(agency, kernelAgency), ctx)
                 .timeout(PUSH_TIMEOUT)
                 .then(Mono.defer(() -> {
                     agency.setKernelSyncPending(false);
@@ -134,13 +160,13 @@ public class KernelAgencyPushService {
         return Mono.just(agency);
     }
 
-    private Mono<String> findKernelCode(UUID kernelOrgId, UUID kernelAgencyId, KernelRequestContext ctx) {
+    /** Agence telle que listée par le Kernel (fournit le {@code code} et les champs à conserver). */
+    private Mono<JsonNode> findKernelAgency(UUID kernelOrgId, UUID kernelAgencyId, KernelRequestContext ctx) {
         return kernelOrganizationAdapter.listAgencies(kernelOrgId, ctx)
                 .filter(node -> kernelAgencyId.toString().equalsIgnoreCase(
                         KernelResponseSupport.textOrNull(node, "id")))
                 .next()
-                .mapNotNull(node -> KernelResponseSupport.textOrNull(node, "code"))
-                .filter(KernelAgencyPushService::hasText)
+                .filter(node -> hasText(KernelResponseSupport.textOrNull(node, "code")))
                 .timeout(PUSH_TIMEOUT);
     }
 
@@ -164,6 +190,20 @@ public class KernelAgencyPushService {
 
     private static boolean isLinked(OrganizationEntity org, AgencyEntity agency) {
         return org != null && org.getKernelOrganizationId() != null && agency.getKernelAgencyId() != null;
+    }
+
+    /** Valeur JSON simple (texte, nombre, booléen) en objet Java ; tableaux et objets gardés tels quels. */
+    private static Object plain(JsonNode value) {
+        if (value.isTextual()) {
+            return value.asText();
+        }
+        if (value.isBoolean()) {
+            return value.asBoolean();
+        }
+        if (value.isNumber()) {
+            return value.numberValue();
+        }
+        return value;
     }
 
     private static void putIfText(Map<String, Object> payload, String key, String value) {
