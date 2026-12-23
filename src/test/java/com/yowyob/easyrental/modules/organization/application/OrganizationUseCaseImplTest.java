@@ -42,6 +42,7 @@ import java.math.BigDecimal;
 import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
@@ -183,6 +184,29 @@ class OrganizationUseCaseImplTest {
         StepVerifier.create(organizationUseCase.updateOrganization(id, updateDto))
                 .expectNext(dto)
                 .verifyComplete();
+    }
+
+    @Test
+    void updateOrganizationShouldPersistDriverRuleLogoAndLegalIds() {
+        UUID id = UUID.randomUUID();
+        OrganizationEntity entity = OrganizationEntity.builder()
+                .id(id).name("Old").isDriverBookingRequired(false).build();
+        when(organizationRepository.findById(id)).thenReturn(Mono.just(entity));
+        when(organizationRepository.save(any())).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
+        when(orgMapper.toDto(any())).thenReturn(mock(OrgResponseDTO.class));
+        OrgUpdateDTO updateDto = new OrgUpdateDTO("Kmer Auto", null, null, null, "00237", null, null, null,
+                null, null, "media/logo.png", "RC/DLA/2020/B/1234", "M000123456789A", true);
+
+        StepVerifier.create(organizationUseCase.updateOrganization(id, updateDto))
+                .expectNextCount(1)
+                .verifyComplete();
+
+        assertThat(entity.getName()).isEqualTo("Kmer Auto");
+        assertThat(entity.getPostalCode()).isEqualTo("00237");
+        assertThat(entity.getLogoUrl()).isEqualTo("media/logo.png");
+        assertThat(entity.getRegistrationNumber()).isEqualTo("RC/DLA/2020/B/1234");
+        assertThat(entity.getTaxNumber()).isEqualTo("M000123456789A");
+        assertThat(entity.getIsDriverBookingRequired()).isTrue();
     }
 
     @Test

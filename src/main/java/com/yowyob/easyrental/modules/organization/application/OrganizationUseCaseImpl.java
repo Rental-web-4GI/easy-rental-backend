@@ -74,46 +74,8 @@ public class OrganizationUseCaseImpl implements OrganizationUseCase {
     public Mono<OrgResponseDTO> updateOrganization(UUID id, OrgUpdateDTO request) {
         return organizationRepository.findById(id)
                 .flatMap(org -> {
-                    if (hasText(request.name())) {
-                        org.setName(request.name());
-                    }
-                    if (hasText(request.description())) {
-                        org.setDescription(request.description());
-                    }
-                    if (hasText(request.address())) {
-                        org.setAddress(request.address());
-                    }
-                    if (hasText(request.city())) {
-                        org.setCity(request.city());
-                    }
-                    if (hasText(request.postalCode())) {
-                        org.setPostalCode(request.postalCode());
-                    }
-                    if (hasText(request.region())) {
-                        org.setRegion(request.region());
-                    }
-                    if (hasText(request.phone())) {
-                        org.setPhone(request.phone());
-                    }
-                    if (hasText(request.email())) {
-                        org.setEmail(request.email());
-                    }
-                    if (hasText(request.website())) {
-                        org.setWebsite(request.website());
-                    }
-                    if (hasText(request.timezone())) {
-                        org.setTimezone(request.timezone());
-                    }
-                    if (hasText(request.logoUrl())) {
-                        org.setLogoUrl(request.logoUrl());
-                    }
-                    if (hasText(request.registrationNumber())) {
-                        org.setRegistrationNumber(request.registrationNumber());
-                    }
-                    if (hasText(request.taxNumber())) {
-                        org.setTaxNumber(request.taxNumber());
-                    }
-
+                    // Mêmes règles que l'onboarding, y compris le réglage « chauffeur obligatoire ».
+                    applyUpdateFields(org, request);
                     return organizationRepository.save(org);
                 })
                 .map(orgMapper::toDto);
