@@ -1,11 +1,16 @@
 package com.yowyob.easyrental.modules.staff.dto;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import java.util.UUID;
 
+/**
+ * Ajout local d'un employé. Le JSON attendu est en snake_case ({@code agency_id}, {@code poste_id}) ;
+ * les alias camelCase sont acceptés pour les anciens clients qui les envoyaient tels quels.
+ */
 public record StaffRequestDTO(
     String firstname,
     String lastname,
     String email,
-    UUID agencyId,
-    UUID posteId
+    @JsonAlias("agencyId") UUID agencyId,
+    @JsonAlias("posteId") UUID posteId
 ) {}
