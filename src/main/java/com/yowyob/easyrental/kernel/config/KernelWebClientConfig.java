@@ -4,12 +4,10 @@ import com.yowyob.easyrental.config.EasyRentalProperties;
 import io.netty.channel.ChannelOption;
 import io.netty.handler.timeout.ReadTimeoutHandler;
 import io.netty.handler.timeout.WriteTimeoutHandler;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.client.reactive.ReactorClientHttpConnector;
-import org.springframework.web.reactive.function.client.ExchangeFilterFunction;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.netty.http.client.HttpClient;
 
@@ -22,7 +20,6 @@ import java.util.concurrent.TimeUnit;
  * @author Easy Rental Team
  * @since 2026-06-26
  */
-@Slf4j
 @Configuration
 @EnableConfigurationProperties({KernelClientProperties.class, EasyRentalProperties.class})
 public class KernelWebClientConfig {
@@ -36,30 +33,10 @@ public class KernelWebClientConfig {
         return WebClient.builder()
                 .clientConnector(new ReactorClientHttpConnector(httpClient))
                 .codecs(config -> config.defaultCodecs().maxInMemorySize(32 * 1024 * 1024))
-                .filter(logRequestHeaders())
                 .baseUrl(properties.getBaseUrl().endsWith("/")
                         ? properties.getBaseUrl().substring(0, properties.getBaseUrl().length() - 1)
                         : properties.getBaseUrl())
                 .build();
-    }
-
-    private ExchangeFilterFunction logRequestHeaders() {
-        return (request, next) -> {
-            boolean traced = request.url().getPath().contains("/approve");
-            if (traced) {
-                log.info("[kernel-req] {} {} — headers: {}", request.method(), request.url(),
-                        request.headers().entrySet().stream()
-                                .map(e -> e.getKey() + "=[" + String.join(",", e.getValue().stream()
-                                        .map(v -> v.length() > 30 ? v.substring(0, 30) + "…" : v).toList()) + "]")
-                                .toList());
-            }
-            return next.exchange(request).doOnNext(response -> {
-                if (traced) {
-                    log.info("[kernel-resp] status={} — headers: {}",
-                            response.statusCode(), response.headers().asHttpHeaders());
-                }
-            });
-        };
     }
 
     /**

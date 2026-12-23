@@ -68,8 +68,8 @@ class KernelAppTokenProviderTest {
         properties.setClientId("client-test");
         properties.setApiKey("api-key-test");
         properties.setTenantId("tenant-test");
-        properties.setAdminUsername("platform-admin");
-        properties.setAdminPassword("secret-test");
+        properties.setServiceAccountUsername("rental-service");
+        properties.setServiceAccountPassword("secret-test");
         WebClient webClient = WebClient.builder()
                 .baseUrl("http://kernel.test")
                 .exchangeFunction(kernel::exchange)
@@ -172,7 +172,7 @@ class KernelAppTokenProviderTest {
         assertThat(confirmBody.path("code").asText()).isEqualTo("123456");
         assertThat(provider.currentToken()).contains("access-mfa");
         KernelAppSessionEntity saved = repository.saved();
-        assertThat(saved.getId()).isEqualTo(KernelAppSessionEntity.PLATFORM_ADMIN_ID);
+        assertThat(saved.getId()).isEqualTo(KernelAppSessionEntity.SESSION_ID);
         assertThat(saved.getRefreshToken()).isEqualTo("refresh-mfa");
         assertThat(saved.getAccessToken()).isEqualTo("access-mfa");
         assertThat(saved.getContextId()).isEqualTo("ctx-platform");
@@ -391,7 +391,7 @@ class KernelAppTokenProviderTest {
 
     private KernelAppSessionEntity persistedSession(String refreshToken, Instant refreshExpiresAt) {
         return KernelAppSessionEntity.builder()
-                .id(KernelAppSessionEntity.PLATFORM_ADMIN_ID)
+                .id(KernelAppSessionEntity.SESSION_ID)
                 .refreshToken(refreshToken)
                 .refreshExpiresAt(refreshExpiresAt)
                 .accessToken("access-old")

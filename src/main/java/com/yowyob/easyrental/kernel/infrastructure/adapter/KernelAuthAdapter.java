@@ -134,7 +134,7 @@ public class KernelAuthAdapter {
     public Mono<JsonNode> signUp(Map<String, Object> payload) {
         // sign-up est un endpoint public : Kernel refuse (401 vide) si un
         // Authorization est envoyé. On utilise le contexte anonyme pour
-        // empêcher le fallback sur le token app platform-admin.
+        // empêcher le fallback sur le token applicatif.
         return kernelHttpPort.post("/api/auth/sign-up", payload, KernelRequestContext.publicEndpoint());
     }
 

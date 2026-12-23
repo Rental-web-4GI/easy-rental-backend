@@ -32,7 +32,7 @@ public record KernelRequestContext(
 
     /**
      * Contexte explicitement anonyme : aucun bearer, aucun fallback sur le
-     * token app platform-admin. À utiliser pour les endpoints publics
+     * token applicatif (compte de service). À utiliser pour les endpoints publics
      * d'auth (sign-up, login, discover-contexts) que Kernel refuse quand
      * ils sont appelés avec un Authorization non vide.
      */
