@@ -1,5 +1,6 @@
 package com.yowyob.easyrental.modules.rental.application;
 
+import com.yowyob.easyrental.modules.auth.domain.UserEntity;
 import com.yowyob.easyrental.modules.auth.domain.port.out.AuthUserPort;
 import com.yowyob.easyrental.modules.agency.mapper.AgencyMapper;
 import com.yowyob.easyrental.modules.agency.domain.port.out.AgencyRepositoryPort;
@@ -141,13 +142,14 @@ public class RentalUseCaseImpl implements RentalUseCase {
                                 "Driver selection is required for this organization."));
                     }
 
-                    return Mono.zip(
+                    return requireDriverLicenseValid(request.driverId(), request.startDate(), request.endDate())
+                        .then(Mono.zip(
                         pricingService.getPricing(ResourceType.VEHICLE, request.vehicleId()),
                         hasDriverSelected
                             ? pricingService.getPricing(ResourceType.DRIVER, request.driverId())
                             : Mono.just(new PricingEntity()),
                         agencyRepository.findById(vehicle.getAgencyId())
-                    ).flatMap(tuple -> {
+                    )).flatMap(tuple -> {
                         var vehiclePrice = tuple.getT1();
                         var driverPrice = tuple.getT2();
                         var agency = tuple.getT3();
@@ -231,6 +233,7 @@ public class RentalUseCaseImpl implements RentalUseCase {
                                     .build();
                                 return rentalRepository.save(newRental);
                             }))
+                            .flatMap(saved -> rememberClientPhone(client, request.clientPhone()).thenReturn(saved))
                             .map(saved -> new RentalInitResponse(
                                 true,
                                 String.format(NotificationTemplate.RESERVATION_INIT_CLIENT.getTemplate(),
@@ -267,11 +270,93 @@ public class RentalUseCaseImpl implements RentalUseCase {
                 .then();
     }
 
+    /**
+     * Permis du chauffeur assigné : refus (400) s'il est expiré ou expire avant la fin de la location.
+     * Chauffeur introuvable ou sans date d'expiration : pas de contrôle ici.
+     */
+    private Mono<Void> requireDriverLicenseValid(UUID driverId, LocalDateTime start, LocalDateTime end) {
+        if (driverId == null) {
+            return Mono.empty();
+        }
+        return Mono.defer(() -> driverService.getDriverById(driverId))
+                .flatMap(driver -> Mono.fromRunnable(() -> DrivingLicenseRules.requireValidDuring(
+                        driver.licenseExpiry(), start, end,
+                        DrivingLicenseRules.driverDescription(driver.firstname(), driver.lastname()),
+                        "Choisissez un autre chauffeur ou faites mettre à jour son permis.")))
+                .then();
+    }
+
+    /**
+     * Mémorise le téléphone du client dans son profil s'il n'en a pas encore (première réservation),
+     * pour le préremplir ensuite. Un échec n'empêche jamais la réservation.
+     */
+    private Mono<Void> rememberClientPhone(UserEntity client, String phone) {
+        if (client == null || client.getId() == null || phone == null || phone.isBlank()
+                || (client.getPhone() != null && !client.getPhone().isBlank())) {
+            return Mono.empty();
+        }
+        return Mono.defer(() -> authUserPort.savePhoneIfMissing(client.getId(), phone))
+                .doOnNext(updated -> {
+                    if (Boolean.TRUE.equals(updated)) {
+                        client.setPhone(phone);
+                    }
+                })
+                .onErrorResume(e -> {
+                    log.warn("Téléphone du client {} non mémorisé : {}", client.getId(), e.getMessage());
+                    return Mono.empty();
+                })
+                .then();
+    }
+
+    /** Longueur maximale du n° de pièce d'identité (CNI ou passeport). */
+    private static final int CNI_MAX_LENGTH = 50;
+    private static final int EMAIL_MAX_LENGTH = 254;
+    private static final java.util.regex.Pattern EMAIL_PATTERN =
+            java.util.regex.Pattern.compile("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$");
+
+    /**
+     * Champs client du comptoir : téléphone E.164 (obligatoire), n° de pièce d'identité obligatoire
+     * (CNI ou passeport, en majuscules, sans espaces superflus), email facultatif mais bien formé.
+     */
+    static AgencyRentalRequest normalizeCounterClient(AgencyRentalRequest raw) {
+        String phone = PhoneNumbers.require(raw.clientPhone(), PhoneNumbers.Kind.ANY, CLIENT_PHONE_LABEL);
+        String cni = raw.cniNumber() == null ? "" : raw.cniNumber().trim().replaceAll("\\s+", " ")
+                .toUpperCase(java.util.Locale.ROOT);
+        if (cni.isEmpty()) {
+            throw new ValidationException(
+                    "Numéro de pièce d'identité du client (CNI ou passeport) obligatoire.");
+        }
+        if (cni.length() > CNI_MAX_LENGTH) {
+            throw new ValidationException("Numéro de pièce d'identité trop long (" + CNI_MAX_LENGTH
+                    + " caractères au maximum).");
+        }
+        String email = raw.clientEmail() == null ? null : raw.clientEmail().trim();
+        if (email != null && email.isEmpty()) {
+            email = null;
+        }
+        if (email != null && (email.length() > EMAIL_MAX_LENGTH || !EMAIL_PATTERN.matcher(email).matches())) {
+            throw new ValidationException("Email du client invalide. Exemple : nom@exemple.com");
+        }
+        return raw.withClientContact(phone, email, cni);
+    }
+
+    /**
+     * Permis du conducteur au comptoir : celui du chauffeur assigné, sinon celui du client s'il conduit
+     * lui-même et que la date d'expiration de son permis a été saisie.
+     */
+    private Mono<Void> requireCounterDriverLicensesValid(AgencyRentalRequest request) {
+        if (request.driverId() != null) {
+            return requireDriverLicenseValid(request.driverId(), request.startDate(), request.endDate());
+        }
+        return Mono.fromRunnable(() -> DrivingLicenseRules.requireValidDuring(
+                request.clientLicenseExpiry(), request.startDate(), request.endDate(), "du client",
+                "Le client doit présenter un permis valide ou être accompagné d'un chauffeur."));
+    }
+
     // Création directe par l'agence (Walk-in) avec les nouveaux champs
     @Transactional
     public Mono<RentalInitResponse> createAgencyRental(UUID agencyId, AgencyRentalRequest rawRequest) {
-        return Mono.fromCallable(() -> rawRequest.withClientPhone(
-                        PhoneNumbers.require(rawRequest.clientPhone(), PhoneNumbers.Kind.ANY, CLIENT_PHONE_LABEL)))
+        return Mono.fromCallable(() -> normalizeCounterClient(rawRequest))
             .flatMap(request -> createAgencyRentalNormalized(agencyId, request));
     }
 
@@ -283,6 +368,7 @@ public class RentalUseCaseImpl implements RentalUseCase {
                     "Vehicle not found or does not belong to this agency")))
             .flatMap(vehicle -> requireDriverIfOrganizationDemands(vehicle.getOrganizationId(), request.driverId())
                     .thenReturn(vehicle))
+            .flatMap(vehicle -> requireCounterDriverLicensesValid(request).thenReturn(vehicle))
             .flatMap(vehicle -> Mono.zip(
                 pricingService.getPricing(ResourceType.VEHICLE, request.vehicleId()),
                 request.driverId() != null

@@ -29,4 +29,9 @@ public class AuthUserAdapter implements AuthUserPort {
     public Mono<UserEntity> findById(UUID id) {
         return userRepository.findById(id);
     }
+
+    @Override
+    public Mono<Boolean> savePhoneIfMissing(UUID id, String phone) {
+        return userRepository.setPhoneIfMissing(id, phone).map(updated -> updated != null && updated > 0);
+    }
 }
