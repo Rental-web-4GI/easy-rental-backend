@@ -209,7 +209,9 @@ class KernelAgencyPushServiceTest {
 
         Map<String, Object> payload = KernelAgencyPushService.buildUpdatePayload(sparse, minimal);
 
-        assertThat(payload).containsOnlyKeys("code", "name", "shortName", "longName", "agencyType");
+        // La position part toujours (null ici : aucune position dans Rental).
+        assertThat(payload).containsOnlyKeys("code", "name", "shortName", "longName", "agencyType",
+                "latitude", "longitude");
         assertThat(payload).containsEntry("agencyType", "BRANCH");
     }
 
@@ -239,5 +241,22 @@ class KernelAgencyPushServiceTest {
         return JSON.readTree("""
                 {"id":"%s","code":"%s","name":"Nom Kernel","city":"Yaoundé","active":true}"""
                 .formatted(id, code));
+    }
+
+    @Test
+    void buildUpdatePayload_positionDeRental_faitFoi_etNullEnvoyeQuandElleEstRetiree() throws Exception {
+        JsonNode kernelAgency = new ObjectMapper().readTree(
+                "{\"code\":\"AG-1\",\"name\":\"Akwa\",\"latitude\":4.05,\"longitude\":9.7}");
+        AgencyEntity moved = AgencyEntity.builder().name("Akwa").latitude(3.86).longitude(11.5).build();
+        Map<String, Object> payload = KernelAgencyPushService.buildUpdatePayload(moved, kernelAgency);
+        assertThat(payload).containsEntry("latitude", 3.86).containsEntry("longitude", 11.5);
+
+        AgencyEntity cleared = AgencyEntity.builder().name("Akwa").build();
+        Map<String, Object> clearedPayload = KernelAgencyPushService.buildUpdatePayload(cleared, kernelAgency);
+        assertThat(clearedPayload).containsKey("latitude").containsKey("longitude");
+        assertThat(clearedPayload.get("latitude")).isNull();
+        assertThat(clearedPayload.get("longitude")).isNull();
+        // Sérialisé tel quel par le client HTTP : la clé part avec la valeur JSON null.
+        assertThat(new ObjectMapper().writeValueAsString(clearedPayload)).contains("\"latitude\":null");
     }
 }

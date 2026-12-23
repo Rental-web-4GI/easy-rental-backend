@@ -110,7 +110,10 @@ public class KernelAgencyPushService {
 
     static final String DEFAULT_AGENCY_TYPE = "BRANCH";
 
-    /** Corps complet du PATCH : agence Kernel actuelle + champs Rental (nom, ville, téléphone, email, adresse…). */
+    /**
+     * Corps complet du PATCH : agence Kernel actuelle + champs Rental (nom, ville, téléphone, email, adresse,
+     * position…). La position est envoyée même à {@code null} (clé présente, valeur JSON {@code null}).
+     */
     static Map<String, Object> buildUpdatePayload(AgencyEntity agency, JsonNode kernelAgency) {
         Map<String, Object> payload = new HashMap<>();
         if (kernelAgency != null && kernelAgency.isObject()) {
@@ -134,6 +137,11 @@ public class KernelAgencyPushService {
         putIfText(payload, "email", agency.getEmail());
         // Le Kernel appelle l'adresse « location » (pas de champ « address » dans UpdateAgencyRequest).
         putIfText(payload, "location", agency.getAddress());
+        // Position : celle de Rental fait foi (la synchro reprend celle du Kernel tant qu'aucune modification
+        // locale n'est en attente). Toujours envoyée, null compris : « Retirer la position » l'efface aussi
+        // dans le Kernel au lieu de recopier l'ancienne valeur.
+        payload.put("latitude", agency.getLatitude());
+        payload.put("longitude", agency.getLongitude());
         return payload;
     }
 

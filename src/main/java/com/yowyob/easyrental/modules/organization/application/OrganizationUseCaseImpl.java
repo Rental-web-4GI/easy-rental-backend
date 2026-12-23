@@ -71,15 +71,37 @@ public class OrganizationUseCaseImpl implements OrganizationUseCase {
         return organizationRepository.findAll().map(orgMapper::toDto);
     }
 
+    /**
+     * « Paramètres de l'organisation » ({@code PUT /api/org/{id}}) : réservé au propriétaire. Mise à jour
+     * partielle : un champ absent n'est pas modifié ; une chaîne vide efface un champ facultatif
+     * (description, site, adresse, région, code postal, logo, RCCM, NIU). Nom, ville, email et téléphone
+     * vides sont ignorés (jamais effacés).
+     */
     @Transactional
     public Mono<OrgResponseDTO> updateOrganization(UUID id, OrgUpdateDTO request) {
-        return organizationRepository.findById(id)
+        return findOwnedOrganization(id)
                 .flatMap(org -> {
+                    OrganizationRequestValidator.validate(request, org);
                     // Mêmes règles que l'onboarding, y compris le réglage « chauffeur obligatoire ».
-                    applyUpdateFields(org, request);
+                    applyUpdateFields(org, request, true);
                     return organizationRepository.save(org);
                 })
                 .map(orgMapper::toDto);
+    }
+
+    /** Organisation {@code id} si l'utilisateur connecté en est le propriétaire ; 403 sinon. */
+    private Mono<OrganizationEntity> findOwnedOrganization(UUID id) {
+        return ReactiveSecurityContextHolder.getContext()
+                .flatMap(ctx -> resolveCurrentUser(ctx.getAuthentication()))
+                .switchIfEmpty(Mono.error(() -> new HttpStatusException(HttpStatus.UNAUTHORIZED,
+                        "Utilisateur non authentifié.")))
+                .flatMap(user -> organizationRepository.findById(id)
+                        .switchIfEmpty(Mono.error(() -> new HttpStatusException(HttpStatus.NOT_FOUND,
+                                "Organisation introuvable.")))
+                        .flatMap(org -> user.getId() != null && user.getId().equals(org.getOwnerId())
+                                ? Mono.just(org)
+                                : Mono.error(new HttpStatusException(HttpStatus.FORBIDDEN,
+                                        "Vous ne pouvez modifier que votre propre organisation."))));
     }
 
     @Override
@@ -94,7 +116,12 @@ public class OrganizationUseCaseImpl implements OrganizationUseCase {
     }
 
     private Mono<OrgResponseDTO> finalizeOnboardingUpdate(OrganizationEntity org, OrgUpdateDTO request) {
-        applyUpdateFields(org, request);
+        try {
+            OrganizationRequestValidator.validate(request, org);
+        } catch (ValidationException ex) {
+            return Mono.error(ex);
+        }
+        applyUpdateFields(org, request, false);
         boolean isProfileComplete = checkProfileCompleteness(org);
         org.setIsVerified(isProfileComplete);
         org.setVerificationDate(isProfileComplete ? java.time.LocalDateTime.now() : null);
@@ -104,8 +131,10 @@ public class OrganizationUseCaseImpl implements OrganizationUseCase {
     private Mono<OrgResponseDTO> createOrganizationForOwner(UserEntity user, OrgUpdateDTO request) {
         // Téléphone vérifié avant toute création (Kernel compris) : 400 clair plutôt qu'une organisation
         // créée à moitié.
-        return Mono.fromRunnable(() -> PhoneNumbers.normalizeOptional(request.phone(), PhoneNumbers.Kind.CM,
-                        ORG_PHONE_LABEL))
+        return Mono.fromRunnable(() -> {
+                    OrganizationRequestValidator.validate(request, null);
+                    PhoneNumbers.normalizeOptional(request.phone(), PhoneNumbers.Kind.CM, ORG_PHONE_LABEL);
+                })
                 .then(Mono.defer(() -> kernelProperties.isIntegrationEnabled()
                         ? kernelCompleteOnboarding(user, request)
                         : localCompleteOnboarding(user, request)));
@@ -134,7 +163,7 @@ public class OrganizationUseCaseImpl implements OrganizationUseCase {
                                     request.isDriverBookingRequired() != null && request.isDriverBookingRequired())
                             .isNewRecord(true)
                             .build();
-                    applyUpdateFields(org, request);
+                    applyUpdateFields(org, request, false);
                     boolean isProfileComplete = checkProfileCompleteness(org);
                     org.setIsVerified(isProfileComplete);
                     org.setVerificationDate(isProfileComplete ? java.time.LocalDateTime.now() : null);
@@ -159,58 +188,62 @@ public class OrganizationUseCaseImpl implements OrganizationUseCase {
                         ONBOARDING_WIZARD_REQUIRED)));
     }
 
-    private void applyUpdateFields(OrganizationEntity org, OrgUpdateDTO request) {
+    /**
+     * Recopie les champs renseignés.
+     *
+     * @param allowClear {@code true} (« Paramètres ») : une chaîne vide efface un champ facultatif ;
+     *                   {@code false} (onboarding) : une chaîne vide est ignorée
+     */
+    private void applyUpdateFields(OrganizationEntity org, OrgUpdateDTO request, boolean allowClear) {
         if (hasText(request.name())) {
-            org.setName(request.name());
+            org.setName(request.name().trim());
         }
-        if (hasText(request.description())) {
-            org.setDescription(request.description());
-        }
-        if (hasText(request.address())) {
-            org.setAddress(request.address());
-        }
+        applyOptional(request.description(), allowClear, org::setDescription);
+        applyOptional(request.address(), allowClear, org::setAddress);
         if (hasText(request.city())) {
-            org.setCity(request.city());
+            org.setCity(request.city().trim());
         }
-        if (hasText(request.postalCode())) {
-            org.setPostalCode(request.postalCode());
-        }
-        if (hasText(request.region())) {
-            org.setRegion(request.region());
-        }
+        applyOptional(request.postalCode(), allowClear, org::setPostalCode);
+        applyOptional(request.region(), allowClear, org::setRegion);
         if (hasText(request.phone())) {
             // Mobile ou fixe camerounais, en E.164 ; revalidé seulement s'il change (ancienne valeur tolérée).
             org.setPhone(PhoneNumbers.normalizeUpdate(request.phone(), org.getPhone(), PhoneNumbers.Kind.CM,
                     ORG_PHONE_LABEL));
         }
         if (hasText(request.email())) {
-            org.setEmail(request.email());
+            org.setEmail(request.email().trim());
         }
-        if (hasText(request.website())) {
-            org.setWebsite(request.website());
-        }
+        applyOptional(request.website(), allowClear, org::setWebsite);
         if (hasText(request.timezone())) {
-            org.setTimezone(request.timezone());
+            org.setTimezone(request.timezone().trim());
         }
-        if (hasText(request.logoUrl())) {
-            org.setLogoUrl(request.logoUrl());
-        }
-        if (hasText(request.registrationNumber())) {
-            org.setRegistrationNumber(request.registrationNumber());
-        }
+        applyOptional(request.logoUrl(), allowClear, org::setLogoUrl);
+        applyOptional(request.registrationNumber(), allowClear, org::setRegistrationNumber);
         if (hasText(request.taxNumber())) {
-            org.setTaxNumber(request.taxNumber());
+            org.setTaxNumber(OrganizationRequestValidator.normalizeTaxNumber(request.taxNumber(), org.getTaxNumber()));
+        } else if (allowClear && request.taxNumber() != null) {
+            org.setTaxNumber(null);
         }
         if (request.isDriverBookingRequired() != null) {
             org.setIsDriverBookingRequired(request.isDriverBookingRequired());
         }
     }
 
+    /** Champ facultatif : texte → enregistré (sans espaces autour) ; vide → effacé si {@code allowClear}. */
+    private void applyOptional(String value, boolean allowClear, java.util.function.Consumer<String> setter) {
+        if (hasText(value)) {
+            setter.accept(value.trim());
+        } else if (allowClear && value != null) {
+            setter.accept(null);
+        }
+    }
+
     @Transactional
     public Mono<OrgResponseDTO> updateOrganizationWithMedia(UUID id, OrgUpdateDTO request, FilePart logoFile,
             FilePart licenseFile) {
-        return organizationRepository.findById(id)
+        return findOwnedOrganization(id)
                 .flatMap(org -> {
+                    OrganizationRequestValidator.validate(request, org);
                     Mono<String> logoMono = (logoFile != null)
                             ? mediaService.uploadFile(logoFile).map(MediaEntity::getFileUrl)
                             : Mono.justOrEmpty(org.getLogoUrl());

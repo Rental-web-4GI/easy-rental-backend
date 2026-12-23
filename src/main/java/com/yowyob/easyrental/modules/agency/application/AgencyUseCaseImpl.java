@@ -11,6 +11,8 @@ import com.yowyob.easyrental.modules.agency.dto.AgencyRequestDTO;
 import com.yowyob.easyrental.modules.agency.dto.AgencyResponseDTO;
 import com.yowyob.easyrental.modules.agency.mapper.AgencyMapper;
 import com.yowyob.easyrental.modules.agency.domain.port.out.AgencyRepositoryPort;
+import com.yowyob.easyrental.modules.auth.domain.UserEntity;
+import com.yowyob.easyrental.modules.auth.domain.port.out.UserRepositoryPort;
 import com.yowyob.easyrental.modules.organization.domain.OrganizationEntity;
 import com.yowyob.easyrental.modules.organization.domain.port.out.OrganizationRepositoryPort;
 import com.yowyob.easyrental.modules.subscription.domain.port.out.SubscriptionPlanRepositoryPort;
@@ -45,14 +47,17 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
     private final KernelOrganizationAdapter kernelOrganizationAdapter;
     private final com.yowyob.easyrental.modules.rating.domain.port.in.RatingUseCase ratingUseCase;
     private final KernelAgencyPushService kernelAgencyPushService;
+    private final UserRepositoryPort userRepository;
 
     /** Libellé du champ dans les messages d'erreur de téléphone. */
     private static final String PHONE_LABEL = "Téléphone de l'agence";
 
     @Transactional
     public Mono<AgencyResponseDTO> createAgency(UUID orgId, AgencyRequestDTO rawRequest) {
-        // Téléphone d'agence : mobile ou fixe camerounais, enregistré en E.164 (400 si invalide).
+        // Règles du formulaire (400 en français), puis téléphone d'agence : mobile ou fixe camerounais,
+        // enregistré en E.164 (400 si invalide).
         return Mono.fromCallable(() -> {
+                    AgencyRequestValidator.validate(rawRequest, true);
                     String phone = PhoneNumbers.normalizeOptional(rawRequest.phone(), PhoneNumbers.Kind.CM,
                             PHONE_LABEL);
                     return Objects.equals(phone, rawRequest.phone()) ? rawRequest : rawRequest.withPhone(phone);
@@ -63,12 +68,12 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
     private Mono<AgencyResponseDTO> createAgencyNormalized(UUID orgId, AgencyRequestDTO request) {
         return organizationRepository.findById(Objects.requireNonNull(orgId))
             .switchIfEmpty(Mono.error(new RuntimeException("Organisation non trouvée")))
-            .flatMap(org -> {
+            .flatMap(org -> withDefaultPhone(org, request).flatMap(withPhone -> {
                 if (kernelProperties.isIntegrationEnabled() && org.getKernelOrganizationId() != null) {
-                    return createAgencyViaKernel(org, request);
+                    return createAgencyViaKernel(org, withPhone);
                 }
-                return createAgencyLocal(org, orgId, request);
-            })
+                return createAgencyLocal(org, orgId, withPhone);
+            }))
             .doOnSuccess(a -> eventPublisher.publishEvent(new AuditEvent("CREATE_AGENCY", "AGENCY",
                     "Agence créée : " + a.getName())))
             .map(agencyMapper::toDto);
@@ -103,6 +108,28 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
                         }));
     }
 
+    /**
+     * Agence créée sans téléphone : celui de l'organisation, à défaut le mobile vérifié du propriétaire
+     * ({@code users.phone}, rempli à l'étape SMS de l'inscription). Un numéro illisible n'est pas repris.
+     */
+    private Mono<AgencyRequestDTO> withDefaultPhone(OrganizationEntity org, AgencyRequestDTO request) {
+        if (request.phone() != null) {
+            return Mono.just(request);
+        }
+        Optional<String> orgPhone = PhoneNumbers.normalize(org.getPhone(), PhoneNumbers.Kind.CM);
+        if (orgPhone.isPresent()) {
+            return Mono.just(request.withPhone(orgPhone.get()));
+        }
+        if (org.getOwnerId() == null) {
+            return Mono.just(request);
+        }
+        return userRepository.findById(org.getOwnerId())
+                .map(UserEntity::getPhone)
+                .flatMap(phone -> Mono.justOrEmpty(PhoneNumbers.normalize(phone, PhoneNumbers.Kind.CM)))
+                .map(request::withPhone)
+                .defaultIfEmpty(request);
+    }
+
     private Map<String, Object> buildKernelAgencyPayload(AgencyRequestDTO request) {
         Map<String, Object> payload = new HashMap<>();
         String name = request.name();
@@ -132,6 +159,10 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
         if (hasText(request.email())) {
             payload.put("email", request.email());
         }
+        if (request.latitude() != null && request.longitude() != null) {
+            payload.put("latitude", request.latitude());
+            payload.put("longitude", request.longitude());
+        }
         return payload;
     }
 
@@ -160,6 +191,24 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
         if (email != null) {
             agency.setEmail(email);
         }
+        applyKernelLocation(agency, kernelNode);
+    }
+
+    /**
+     * Position tenue par le Kernel ({@code latitude}/{@code longitude}) : reprise seulement si les deux sont
+     * renseignées (et pas 0/0, valeur par défaut). Une position absente du Kernel ne vide pas celle de Rental.
+     */
+    static void applyKernelLocation(AgencyEntity agency, JsonNode kernelNode) {
+        JsonNode lat = kernelNode.path("latitude");
+        JsonNode lng = kernelNode.path("longitude");
+        if (!lat.isNumber() || !lng.isNumber()) {
+            return;
+        }
+        if (lat.asDouble() == 0.0 && lng.asDouble() == 0.0) {
+            return;
+        }
+        agency.setLatitude(lat.asDouble());
+        agency.setLongitude(lng.asDouble());
     }
 
     private Mono<AgencyEntity> createAgencyLocal(
@@ -193,7 +242,8 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
                 .postalCode(request.postalCode())
                 .region(request.region())
                 .phone(request.phone())
-                .email(request.email())
+                // Email facultatif : vide → aucun email propre (celui de l'organisation est affiché).
+                .email(hasText(request.email()) ? request.email().trim() : null)
                 .managerId(request.managerId())
                 .latitude(request.latitude())
                 .longitude(request.longitude())
@@ -384,7 +434,9 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
 
     @Transactional
     public Mono<AgencyResponseDTO> updateAgency(UUID id, AgencyRequestDTO request) {
-        return agencyRepository.findById(Objects.requireNonNull(id))
+        // Mise à jour partielle : un champ absent n'est pas modifié, mais un champ envoyé doit être valide.
+        return Mono.fromRunnable(() -> AgencyRequestValidator.validate(request, false))
+            .then(Mono.defer(() -> agencyRepository.findById(Objects.requireNonNull(id))))
             .switchIfEmpty(Mono.error(new RuntimeException("Agence non trouvée avec l'ID : " + id)))
                 .flatMap(existing -> {
                     if(request.name() != null) {
@@ -402,7 +454,8 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
                                 PhoneNumbers.Kind.CM, PHONE_LABEL));
                     }
                     if(request.email() != null) {
-                        existing.setEmail(request.email());
+                        // Vide → aucun email propre : l'email de l'organisation est affiché à la place.
+                        existing.setEmail(hasText(request.email()) ? request.email().trim() : null);
                     }
                     if(request.description() != null) {
                         existing.setDescription(request.description());
@@ -416,10 +469,12 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
                     if(request.managerId() != null) {
                         existing.setManagerId(request.managerId());
                     }
-                    if(request.latitude() != null) {
+                    if (request.clearsLocation()) {
+                        // « Retirer la position » : effacement explicite, propagé au Kernel par l'envoi d'agence.
+                        existing.setLatitude(null);
+                        existing.setLongitude(null);
+                    } else if (request.latitude() != null && request.longitude() != null) {
                         existing.setLatitude(request.latitude());
-                    }
-                    if(request.longitude() != null) {
                         existing.setLongitude(request.longitude());
                     }
                     if(request.geofenceRadius() != null) {

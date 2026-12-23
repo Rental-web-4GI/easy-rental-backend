@@ -298,4 +298,28 @@ class KernelOwnerOrganizationSyncServiceTest {
                  "location":null,"phone":"+237600000000","email":"agence@rental-k2.cm"}"""
                 .formatted(id, name));
     }
+
+    @Test
+    void applyKernelFields_emailLocalModifie_nestPasEcraseALaConnexion() throws Exception {
+        JsonNode kernelOrg = new ObjectMapper()
+                .readTree("{\"shortName\":\"Rental K2\",\"email\":\"owner@gmail.com\"}");
+        OrganizationEntity edited = OrganizationEntity.builder().email("contact@rental-k2.cm").build();
+        KernelOwnerOrganizationSyncService.applyKernelFields(edited, kernelOrg, KERNEL_ORG_ID, null);
+        assertThat(edited.getEmail()).isEqualTo("contact@rental-k2.cm");
+        assertThat(edited.getName()).isEqualTo("Rental K2");
+
+        OrganizationEntity blank = OrganizationEntity.builder().build();
+        KernelOwnerOrganizationSyncService.applyKernelFields(blank, kernelOrg, KERNEL_ORG_ID, null);
+        assertThat(blank.getEmail()).isEqualTo("owner@gmail.com");
+    }
+
+    @Test
+    void applyKernelAgencyFields_positionDePremierNiveau_reprise() throws Exception {
+        JsonNode node = new ObjectMapper()
+                .readTree("{\"name\":\"Akwa\",\"latitude\":4.05,\"longitude\":9.7}");
+        AgencyEntity agency = AgencyEntity.builder().build();
+        KernelOwnerOrganizationSyncService.applyKernelAgencyFields(agency, node);
+        assertThat(agency.getLatitude()).isEqualTo(4.05);
+        assertThat(agency.getLongitude()).isEqualTo(9.7);
+    }
 }

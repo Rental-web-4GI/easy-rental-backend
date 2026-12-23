@@ -22,6 +22,7 @@ import com.yowyob.easyrental.modules.subscription.domain.port.out.SubscriptionPl
 import com.yowyob.easyrental.modules.subscription.domain.SubscriptionPlanEntity;
 import com.yowyob.easyrental.modules.subscription.dto.SubscriptionResponseDTO;
 import com.yowyob.easyrental.shared.exception.HttpStatusException;
+import com.yowyob.easyrental.shared.exception.ValidationException;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.http.HttpStatus;
 import org.junit.jupiter.api.Test;
@@ -154,8 +155,9 @@ class OrganizationUseCaseImplTest {
     @Test
     void shouldUpdateOrganizationWithAllFields() {
         UUID id = UUID.randomUUID();
-        OrganizationEntity entity = OrganizationEntity.builder().id(id).name("Old").build();
+        OrganizationEntity entity = OrganizationEntity.builder().id(id).name("Old").ownerId(OWNER_ID).build();
         OrgResponseDTO dto = mock(OrgResponseDTO.class);
+        givenOwner();
         when(organizationRepository.findById(id)).thenReturn(Mono.just(entity));
         when(organizationRepository.save(any())).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
         when(orgMapper.toDto(any())).thenReturn(dto);
@@ -173,24 +175,26 @@ class OrganizationUseCaseImplTest {
         when(updateDto.timezone()).thenReturn("Africa/Douala");
         when(updateDto.logoUrl()).thenReturn("logo.png");
         when(updateDto.registrationNumber()).thenReturn("RC123");
-        when(updateDto.taxNumber()).thenReturn("NIF456");
-        StepVerifier.create(organizationUseCase.updateOrganization(id, updateDto))
+        when(updateDto.taxNumber()).thenReturn("M000123456789A");
+        StepVerifier.create(asOwner(organizationUseCase.updateOrganization(id, updateDto)))
                 .expectNext(dto)
                 .verifyComplete();
+        assertThat(entity.getPhone()).isEqualTo("+237690000000");
     }
 
     @Test
     void updateOrganizationShouldPersistDriverRuleLogoAndLegalIds() {
         UUID id = UUID.randomUUID();
         OrganizationEntity entity = OrganizationEntity.builder()
-                .id(id).name("Old").isDriverBookingRequired(false).build();
+                .id(id).name("Old").ownerId(OWNER_ID).isDriverBookingRequired(false).build();
+        givenOwner();
         when(organizationRepository.findById(id)).thenReturn(Mono.just(entity));
         when(organizationRepository.save(any())).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
         when(orgMapper.toDto(any())).thenReturn(mock(OrgResponseDTO.class));
         OrgUpdateDTO updateDto = new OrgUpdateDTO("Kmer Auto", null, null, null, "00237", null, null, null,
                 null, null, "media/logo.png", "RC/DLA/2020/B/1234", "M000123456789A", true);
 
-        StepVerifier.create(organizationUseCase.updateOrganization(id, updateDto))
+        StepVerifier.create(asOwner(organizationUseCase.updateOrganization(id, updateDto)))
                 .expectNextCount(1)
                 .verifyComplete();
 
@@ -200,6 +204,127 @@ class OrganizationUseCaseImplTest {
         assertThat(entity.getRegistrationNumber()).isEqualTo("RC/DLA/2020/B/1234");
         assertThat(entity.getTaxNumber()).isEqualTo("M000123456789A");
         assertThat(entity.getIsDriverBookingRequired()).isTrue();
+    }
+
+    // ------------------------------------------------- « Paramètres de l'organisation » (PUT /api/org/{id})
+
+    private static final UUID OWNER_ID = UUID.randomUUID();
+
+    private void givenOwner() {
+        when(userRepository.findByEmail("owner@test.com")).thenReturn(Mono.just(
+                UserEntity.builder().id(OWNER_ID).email("owner@test.com").build()));
+    }
+
+    private static OrgUpdateDTO settings(String email, String website, String registrationNumber, String taxNumber) {
+        return new OrgUpdateDTO(null, null, null, null, null, null, null, email, website, null, null,
+                registrationNumber, taxNumber, null);
+    }
+
+    private OrganizationEntity ownedOrg(UUID id) {
+        OrganizationEntity entity = OrganizationEntity.builder().id(id).name("Kmer Auto").ownerId(OWNER_ID)
+                .email("contact@kmer.cm").website("www.kmer.cm").description("Location").address("Akwa")
+                .registrationNumber("ANCIEN-FORMAT").taxNumber("vieux niu").build();
+        givenOwner();
+        when(organizationRepository.findById(id)).thenReturn(Mono.just(entity));
+        return entity;
+    }
+
+    @Test
+    void updateOrganization_parUnAutreProprietaire_estRefusee() {
+        UUID id = UUID.randomUUID();
+        OrganizationEntity foreign = OrganizationEntity.builder().id(id).ownerId(UUID.randomUUID()).build();
+        givenOwner();
+        when(organizationRepository.findById(id)).thenReturn(Mono.just(foreign));
+
+        StepVerifier.create(asOwner(organizationUseCase.updateOrganization(id, settings("a@b.cm", null, null, null))))
+                .expectErrorSatisfies(ex -> {
+                    assertThat(ex).isInstanceOf(HttpStatusException.class);
+                    assertThat(((HttpStatusException) ex).getStatus()).isEqualTo(HttpStatus.FORBIDDEN);
+                })
+                .verify();
+        verify(organizationRepository, never()).save(any());
+    }
+
+    @Test
+    void updateOrganization_emailMalForme_400EnFrancais() {
+        UUID id = UUID.randomUUID();
+        ownedOrg(id);
+
+        StepVerifier.create(asOwner(organizationUseCase.updateOrganization(id,
+                        settings("contact@kmer", null, null, null))))
+                .expectErrorSatisfies(ex -> {
+                    assertThat(ex).isInstanceOf(ValidationException.class);
+                    assertThat(ex.getMessage()).isEqualTo(OrganizationRequestValidator.ERR_EMAIL);
+                })
+                .verify();
+        verify(organizationRepository, never()).save(any());
+    }
+
+    @Test
+    void updateOrganization_niuModifieInvalide_400() {
+        UUID id = UUID.randomUUID();
+        ownedOrg(id);
+
+        StepVerifier.create(asOwner(organizationUseCase.updateOrganization(id, settings(null, null, null, "12345"))))
+                .expectErrorMatches(ex -> ex instanceof ValidationException
+                        && OrganizationRequestValidator.ERR_NIU.equals(ex.getMessage()))
+                .verify();
+    }
+
+    @Test
+    void updateOrganization_siteAvecEspace_400() {
+        UUID id = UUID.randomUUID();
+        ownedOrg(id);
+
+        StepVerifier.create(asOwner(organizationUseCase.updateOrganization(id,
+                        settings(null, "www.kmer .cm", null, null))))
+                .expectErrorMatches(ex -> ex instanceof ValidationException
+                        && OrganizationRequestValidator.ERR_WEBSITE.equals(ex.getMessage()))
+                .verify();
+    }
+
+    @Test
+    void updateOrganization_anciensRccmEtNiuInchanges_nebloquentPas_etNiuNormalise() {
+        UUID id = UUID.randomUUID();
+        OrganizationEntity entity = ownedOrg(id);
+        when(organizationRepository.save(any())).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
+        when(orgMapper.toDto(any())).thenReturn(mock(OrgResponseDTO.class));
+
+        StepVerifier.create(asOwner(organizationUseCase.updateOrganization(id,
+                        settings(" agence@kmer.cm ", null, "ANCIEN-FORMAT", "VIEUX NIU"))))
+                .expectNextCount(1)
+                .verifyComplete();
+        assertThat(entity.getEmail()).isEqualTo("agence@kmer.cm");
+        assertThat(entity.getRegistrationNumber()).isEqualTo("ANCIEN-FORMAT");
+        assertThat(entity.getTaxNumber()).isEqualTo("vieux niu");
+
+        StepVerifier.create(asOwner(organizationUseCase.updateOrganization(id,
+                        settings(null, null, null, "m 000123456789 a"))))
+                .expectNextCount(1)
+                .verifyComplete();
+        assertThat(entity.getTaxNumber()).isEqualTo("M000123456789A");
+    }
+
+    @Test
+    void updateOrganization_chaineVide_effaceLesChampsFacultatifs_maisPasNomEmailVille() {
+        UUID id = UUID.randomUUID();
+        OrganizationEntity entity = ownedOrg(id);
+        when(organizationRepository.save(any())).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
+        when(orgMapper.toDto(any())).thenReturn(mock(OrgResponseDTO.class));
+        OrgUpdateDTO cleared = new OrgUpdateDTO("", "", "", "", "", "", "", "", "", null, "", "", "", false);
+
+        StepVerifier.create(asOwner(organizationUseCase.updateOrganization(id, cleared)))
+                .expectNextCount(1)
+                .verifyComplete();
+
+        assertThat(entity.getWebsite()).isNull();
+        assertThat(entity.getDescription()).isNull();
+        assertThat(entity.getAddress()).isNull();
+        assertThat(entity.getRegistrationNumber()).isNull();
+        assertThat(entity.getTaxNumber()).isNull();
+        assertThat(entity.getName()).isEqualTo("Kmer Auto");
+        assertThat(entity.getEmail()).isEqualTo("contact@kmer.cm");
+        assertThat(entity.getIsDriverBookingRequired()).isFalse();
     }
 
     // ---------------------------------------------------------------- onboarding (POST /api/org/onboarding)
@@ -359,14 +484,15 @@ class OrganizationUseCaseImplTest {
     @Test
     void shouldUpdateOrganizationWithMedia() {
         UUID id = UUID.randomUUID();
-        OrganizationEntity entity = OrganizationEntity.builder().id(id).name("Org").build();
+        OrganizationEntity entity = OrganizationEntity.builder().id(id).name("Org").ownerId(OWNER_ID).build();
         OrgResponseDTO dto = mock(OrgResponseDTO.class);
         OrgUpdateDTO updateDto = mock(OrgUpdateDTO.class);
+        givenOwner();
         when(organizationRepository.findById(id)).thenReturn(Mono.just(entity));
         when(organizationRepository.save(any())).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
         when(orgMapper.toDto(any())).thenReturn(dto);
 
-        StepVerifier.create(organizationUseCase.updateOrganizationWithMedia(id, updateDto, null, null))
+        StepVerifier.create(asOwner(organizationUseCase.updateOrganizationWithMedia(id, updateDto, null, null)))
                 .expectNext(dto)
                 .verifyComplete();
     }

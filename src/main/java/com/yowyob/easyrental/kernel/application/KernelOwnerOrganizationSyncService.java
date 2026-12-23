@@ -186,7 +186,6 @@ public class KernelOwnerOrganizationSyncService {
                             .ownerId(owner.getId())
                             .name(fallbackName(owner))
                             .accountType(hasText(owner.getAccountType()) ? owner.getAccountType() : "COMPANY")
-                            .email(owner.getEmail())
                             .country("CM")
                             .timezone("Africa/Douala")
                             .subscriptionPlanId(freePlan.getId())
@@ -197,6 +196,9 @@ public class KernelOwnerOrganizationSyncService {
                             .isNewRecord(true)
                             .build();
                     applyKernelFields(org, kernelOrg, kernelOrgId, tenantId);
+                    if (!hasText(org.getEmail())) {
+                        org.setEmail(owner.getEmail());
+                    }
                     return organizationRepository.save(Objects.requireNonNull(org))
                             .doOnNext(saved -> saved.setNewRecord(false))
                             .flatMap(saved -> subscriptionUseCase
@@ -225,7 +227,7 @@ public class KernelOwnerOrganizationSyncService {
         return plan.getName() != null ? plan.getName() : FREE_PLAN;
     }
 
-    /** Champs repris du Kernel (le Kernel fait foi pour ces champs). */
+    /** Champs repris du Kernel : nom, gouvernance et logo ; l'email seulement s'il manque localement. */
     static void applyKernelFields(OrganizationEntity org, JsonNode kernelOrg, UUID kernelOrgId, UUID tenantId) {
         org.setKernelOrganizationId(kernelOrgId);
         if (tenantId != null) {
@@ -235,8 +237,10 @@ public class KernelOwnerOrganizationSyncService {
         if (name != null) {
             org.setName(name);
         }
+        // Email de contact : le Kernel ne fait que l'initialiser (email du compte propriétaire à la création) ;
+        // il se modifie ensuite dans « Paramètres de l'organisation » et n'est plus écrasé à la connexion.
         String email = firstText(kernelOrg, "email");
-        if (email != null) {
+        if (email != null && !hasText(org.getEmail())) {
             org.setEmail(email);
         }
         String governance = firstText(kernelOrg, "governanceStatus");
@@ -337,6 +341,13 @@ public class KernelOwnerOrganizationSyncService {
         }
         if (address != null) {
             agency.setAddress(address);
+        }
+        // Position au premier niveau (UpdateAgencyRequest) : reprise si renseignée, jamais vidée par la synchro.
+        JsonNode lat = node.path("latitude");
+        JsonNode lng = node.path("longitude");
+        if (lat.isNumber() && lng.isNumber() && (lat.asDouble() != 0.0 || lng.asDouble() != 0.0)) {
+            agency.setLatitude(lat.asDouble());
+            agency.setLongitude(lng.asDouble());
         }
     }
 
