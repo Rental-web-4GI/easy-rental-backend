@@ -20,6 +20,9 @@ public interface KernelHttpPort {
 
     Mono<JsonNode> put(String path, Object body, KernelRequestContext context);
 
+    /** Mise à jour partielle (PATCH). */
+    Mono<JsonNode> patch(String path, Object body, KernelRequestContext context);
+
     Mono<JsonNode> delete(String path, KernelRequestContext context);
 
     Mono<JsonNode> post(String path, Map<String, Object> body, KernelRequestContext context);

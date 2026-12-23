@@ -61,6 +61,8 @@ class KernelOwnerOrganizationSyncServiceTest {
     private SubscriptionPlanRepositoryPort planRepository;
     @Mock
     private SubscriptionUseCase subscriptionUseCase;
+    @Mock
+    private KernelAgencyPushService kernelAgencyPushService;
 
     @InjectMocks
     private KernelOwnerOrganizationSyncService service;
@@ -168,6 +170,34 @@ class KernelOwnerOrganizationSyncServiceTest {
         AgencyEntity created = agencies.getAllValues().get(1);
         assertThat(created.getKernelAgencyId()).isEqualTo(KERNEL_AGENCY_2);
         assertThat(agencyInserts.get(1)).isTrue();
+    }
+
+    @Test
+    void agenceModifieeLocalementEnAttente_pasEcrasee_envoiRetente() throws Exception {
+        OrganizationEntity existing = OrganizationEntity.builder()
+                .id(UUID.randomUUID()).ownerId(owner.getId()).name("Rental Test K2")
+                .kernelOrganizationId(KERNEL_ORG_ID).build();
+        AgencyEntity pendingHq = AgencyEntity.builder()
+                .id(UUID.randomUUID()).organizationId(existing.getId()).name("Siège renommé localement")
+                .city("Kribi").kernelAgencyId(KERNEL_AGENCY_HQ).kernelSyncPending(true).build();
+        when(kernelOrganizationAdapter.myOrganizations(any())).thenReturn(Flux.just(kernelOrg()));
+        when(organizationRepository.findByKernelOrganizationId(KERNEL_ORG_ID)).thenReturn(Mono.just(existing));
+        when(kernelOrganizationAdapter.listAgencies(eq(KERNEL_ORG_ID), any()))
+                .thenReturn(Flux.just(kernelAgency(KERNEL_AGENCY_HQ, "Siège Douala")));
+        when(agencyRepository.findAllByOrganizationId(existing.getId())).thenReturn(Flux.just(pendingHq));
+        when(agencyRepository.countByOrganizationId(existing.getId())).thenReturn(Mono.just(1L));
+        when(kernelAgencyPushService.retryPending(eq(KERNEL_ORG_ID), eq(pendingHq), any(), any()))
+                .thenReturn(Mono.just(pendingHq));
+
+        StepVerifier.create(service.syncOwnerOrganizations(owner, "space-token", TENANT)).verifyComplete();
+
+        assertThat(pendingHq.getName()).isEqualTo("Siège renommé localement");
+        assertThat(pendingHq.getCity()).isEqualTo("Kribi");
+        verify(agencyRepository, never()).save(any());
+        ArgumentCaptor<KernelRequestContext> ctx = ArgumentCaptor.forClass(KernelRequestContext.class);
+        verify(kernelAgencyPushService).retryPending(eq(KERNEL_ORG_ID), eq(pendingHq), any(), ctx.capture());
+        assertThat(ctx.getValue().bearerToken()).contains("space-token");
+        assertThat(ctx.getValue().tenantId()).contains(TENANT);
     }
 
     @Test

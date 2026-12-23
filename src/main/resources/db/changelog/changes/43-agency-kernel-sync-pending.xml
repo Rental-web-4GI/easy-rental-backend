@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.20.xsd">
+
+    <!--
+      Modification locale d'une agence liée au Kernel (kernel_agency_id) pas encore poussée au Kernel
+      (échec du PATCH, session Kernel du propriétaire absente…). Tant que ce drapeau est vrai, les
+      synchronisations Kernel → Rental ne recopient pas les champs du Kernel sur l'agence : elles
+      retentent l'envoi et remettent le drapeau à faux en cas de succès.
+    -->
+    <changeSet id="43-agency-kernel-sync-pending" author="kernel-dev">
+        <sql>
+            ALTER TABLE agencies ADD COLUMN IF NOT EXISTS kernel_sync_pending BOOLEAN NOT NULL DEFAULT FALSE;
+        </sql>
+    </changeSet>
+
+</databaseChangeLog>

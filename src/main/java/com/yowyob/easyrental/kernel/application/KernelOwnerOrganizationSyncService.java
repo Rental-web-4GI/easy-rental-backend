@@ -38,6 +38,10 @@ import reactor.core.publisher.Mono;
  * une organisation locale liée à une autre organisation Kernel, les organisations Kernel
  * supplémentaires sont ignorées (WARN).</p>
  *
+ * <p>Une agence locale dont une modification n'a pas encore été poussée au Kernel
+ * ({@code kernel_sync_pending}) n'est pas écrasée : l'envoi est retenté
+ * (voir {@link KernelAgencyPushService}).</p>
+ *
  * <p>La synchronisation ne fait jamais échouer la connexion : toute erreur est journalisée
  * (WARN, sans jeton ni corps de réponse) puis absorbée.</p>
  */
@@ -57,6 +61,7 @@ public class KernelOwnerOrganizationSyncService {
     private final AgencyRepositoryPort agencyRepository;
     private final SubscriptionPlanRepositoryPort planRepository;
     private final SubscriptionUseCase subscriptionUseCase;
+    private final KernelAgencyPushService kernelAgencyPushService;
 
     /**
      * Synchronise les organisations et agences du propriétaire.
@@ -255,7 +260,8 @@ public class KernelOwnerOrganizationSyncService {
                 .flatMap(kernelAgencies -> agencyRepository.findAllByOrganizationId(localOrg.getId())
                         .collectList()
                         .flatMap(localAgencies -> Flux.fromIterable(kernelAgencies)
-                                .concatMap(node -> upsertAgency(localOrg.getId(), node, localAgencies))
+                                .concatMap(node -> upsertAgency(localOrg.getId(), node, localAgencies,
+                                        kernelOrgId, context))
                                 .then(agencyRepository.countByOrganizationId(localOrg.getId()))))
                 .flatMap(count -> {
                     localOrg.setCurrentAgencies(count.intValue());
@@ -269,10 +275,21 @@ public class KernelOwnerOrganizationSyncService {
                 .defaultIfEmpty(localOrg);
     }
 
-    private Mono<AgencyEntity> upsertAgency(UUID localOrgId, JsonNode node, List<AgencyEntity> localAgencies) {
+    private Mono<AgencyEntity> upsertAgency(UUID localOrgId, JsonNode node, List<AgencyEntity> localAgencies,
+                                            UUID kernelOrgId, KernelRequestContext context) {
         UUID kernelAgencyId = parseUuid(KernelResponseSupport.textOrNull(node, "id"));
         if (kernelAgencyId == null) {
             return Mono.empty();
+        }
+        AgencyEntity pendingLocal = localAgencies.stream()
+                .filter(local -> kernelAgencyId.equals(local.getKernelAgencyId()))
+                .filter(local -> Boolean.TRUE.equals(local.getKernelSyncPending()))
+                .findFirst()
+                .orElse(null);
+        if (pendingLocal != null) {
+            // Modification locale plus récente pas encore poussée : on la renvoie (jeton de l'espace du
+            // propriétaire) au lieu de recopier les champs du Kernel par-dessus.
+            return kernelAgencyPushService.retryPending(kernelOrgId, pendingLocal, node, context);
         }
         AgencyEntity agency = localAgencies.stream()
                 .filter(local -> kernelAgencyId.equals(local.getKernelAgencyId()))

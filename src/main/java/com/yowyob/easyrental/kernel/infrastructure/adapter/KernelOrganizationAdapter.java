@@ -126,6 +126,22 @@ public class KernelOrganizationAdapter {
                 });
     }
 
+    /**
+     * Met à jour une agence ({@code PATCH /api/organizations/{organizationId}/agencies/{agencyId}},
+     * corps {@code UpdateAgencyRequest} : {@code code} et {@code name} obligatoires).
+     */
+    public Mono<JsonNode> updateAgency(
+            UUID organizationId, UUID agencyId, Map<String, Object> payload, KernelRequestContext context) {
+        KernelRequestContext orgContext = KernelRequestContext.builder()
+                .bearerToken(context.bearerToken())
+                .tenantId(context.tenantId())
+                .organizationId(java.util.Optional.of(organizationId))
+                .agencyId(context.agencyId())
+                .build();
+        return kernelHttpPort.patch(
+                "/api/organizations/" + organizationId + "/agencies/" + agencyId, payload, orgContext);
+    }
+
     public Mono<JsonNode> createBusinessActor(Map<String, Object> payload, KernelRequestContext context) {
         return kernelHttpPort.post("/api/actors/onboarding", payload, context);
     }

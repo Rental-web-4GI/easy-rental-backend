@@ -1,6 +1,7 @@
 package com.yowyob.easyrental.modules.agency.application;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.yowyob.easyrental.kernel.application.KernelAgencyPushService;
 import com.yowyob.easyrental.kernel.config.KernelClientProperties;
 import com.yowyob.easyrental.kernel.infrastructure.KernelContextHolder;
 import com.yowyob.easyrental.kernel.infrastructure.KernelResponseSupport;
@@ -42,6 +43,7 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
     private final KernelClientProperties kernelProperties;
     private final KernelOrganizationAdapter kernelOrganizationAdapter;
     private final com.yowyob.easyrental.modules.rating.domain.port.in.RatingUseCase ratingUseCase;
+    private final KernelAgencyPushService kernelAgencyPushService;
 
     @Transactional
     public Mono<AgencyResponseDTO> createAgency(UUID orgId, AgencyRequestDTO request) {
@@ -100,17 +102,20 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
         if (request.description() != null) {
             payload.put("description", request.description());
         }
-        if (request.address() != null) {
+        if (hasText(request.address())) {
             payload.put("address", request.address());
+            // Nom du champ adresse dans CreateAgencyRequest.
+            payload.put("location", request.address());
         }
         if (request.city() != null) {
             payload.put("city", request.city());
         }
         payload.put("country", request.country() != null ? request.country() : "CM");
-        if (request.phone() != null) {
+        // Email facultatif : une chaîne vide n'est pas envoyée au Kernel.
+        if (hasText(request.phone())) {
             payload.put("phone", request.phone());
         }
-        if (request.email() != null) {
+        if (hasText(request.email())) {
             payload.put("email", request.email());
         }
         return payload;
@@ -229,7 +234,7 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
                                         .flatMap(plan -> {
                                             List<Mono<AgencyEntity>> upserts = kernelAgencies.stream()
                                                     .map(kernelNode -> upsertAgencyFromKernel(
-                                                            org.getId(),
+                                                            org,
                                                             kernelNode,
                                                             localAgencies,
                                                             plan.getMaxAgencies()))
@@ -256,7 +261,9 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
     }
 
     private Mono<AgencyEntity> upsertAgencyFromKernel(
-            UUID orgId, JsonNode kernelNode, List<AgencyEntity> localAgencies, Integer maxAgencies) {
+            com.yowyob.easyrental.modules.organization.domain.OrganizationEntity org,
+            JsonNode kernelNode, List<AgencyEntity> localAgencies, Integer maxAgencies) {
+        UUID orgId = org.getId();
         String kernelAgencyIdText = KernelResponseSupport.textOrNull(kernelNode, "id");
         if (kernelAgencyIdText == null) {
             return Mono.empty();
@@ -267,6 +274,10 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
                 .findFirst()
                 .orElse(null);
         if (existing != null) {
+            if (Boolean.TRUE.equals(existing.getKernelSyncPending())) {
+                // Modification locale plus récente pas encore poussée : on la renvoie au lieu de l'écraser.
+                return kernelAgencyPushService.retryPending(org, existing, kernelNode);
+            }
             applyKernelAgencyFields(existing, kernelNode);
             return agencyRepository.save(existing);
         }
@@ -422,12 +433,33 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
                     if(request.secondaryColor() != null) {
                         existing.setSecondaryColor(request.secondaryColor());
                     }
-                    return agencyRepository.save(Objects.requireNonNull(existing));
+                    boolean linkedToKernel = kernelProperties.isIntegrationEnabled()
+                            && existing.getKernelAgencyId() != null;
+                    if (linkedToKernel) {
+                        // En attente jusqu'au succès de l'envoi : la synchro ne doit pas l'écraser entre-temps.
+                        existing.setKernelSyncPending(true);
+                    }
+                    return agencyRepository.save(Objects.requireNonNull(existing))
+                            .flatMap(saved -> linkedToKernel ? pushUpdateToKernel(saved) : Mono.just(saved));
                 })
                 .doOnSuccess(updated -> eventPublisher.publishEvent(
                         new AuditEvent("UPDATE_AGENCY", "AGENCY", "Updated agency: " + updated.getName())
                 ))
                 .map(agencyMapper::toDto);
+    }
+
+    /** Envoie au Kernel la modification d'une agence liée ; un échec la laisse en attente (jamais d'erreur). */
+    private Mono<AgencyEntity> pushUpdateToKernel(AgencyEntity saved) {
+        if (saved.getOrganizationId() == null) {
+            return Mono.just(saved);
+        }
+        return organizationRepository.findById(saved.getOrganizationId())
+                .flatMap(org -> kernelAgencyPushService.pushLocalUpdate(org, saved))
+                .defaultIfEmpty(saved);
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
     }
 
     public Mono<Void> deleteAgency(UUID id) {

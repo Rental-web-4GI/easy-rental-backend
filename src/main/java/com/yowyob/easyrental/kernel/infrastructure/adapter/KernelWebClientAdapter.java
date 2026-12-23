@@ -52,6 +52,11 @@ public class KernelWebClientAdapter implements KernelHttpPort {
     }
 
     @Override
+    public Mono<JsonNode> patch(String path, Object body, KernelRequestContext context) {
+        return exchange("PATCH", path, body, context);
+    }
+
+    @Override
     public Mono<JsonNode> delete(String path, KernelRequestContext context) {
         return exchange("DELETE", path, null, context);
     }

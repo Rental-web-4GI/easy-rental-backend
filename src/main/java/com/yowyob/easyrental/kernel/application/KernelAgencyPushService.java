@@ -1,0 +1,183 @@
+package com.yowyob.easyrental.kernel.application;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.yowyob.easyrental.kernel.domain.KernelRequestContext;
+import com.yowyob.easyrental.kernel.infrastructure.KernelResponseSupport;
+import com.yowyob.easyrental.kernel.infrastructure.adapter.KernelOrganizationAdapter;
+import com.yowyob.easyrental.modules.agency.domain.AgencyEntity;
+import com.yowyob.easyrental.modules.agency.domain.port.out.AgencyRepositoryPort;
+import com.yowyob.easyrental.modules.auth.domain.port.out.UserRepositoryPort;
+import com.yowyob.easyrental.modules.organization.domain.OrganizationEntity;
+import java.time.Duration;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import reactor.core.publisher.Mono;
+
+/**
+ * Pousse au Kernel les modifications locales d'une agence liée ({@code kernel_agency_id}).
+ *
+ * <p>Principe (« drapeau d'attente ») : toute modification locale d'une agence liée met
+ * {@code kernel_sync_pending} à vrai avant l'envoi ; un {@code PATCH} réussi le remet à faux. Tant
+ * qu'il est vrai, les synchronisations Kernel → Rental ({@code AgencyUseCaseImpl} au chargement de
+ * la liste, {@link KernelOwnerOrganizationSyncService} à la connexion) ne recopient pas les champs du
+ * Kernel sur l'agence : elles retentent l'envoi. La modification locale n'est donc jamais perdue,
+ * même après un redémarrage.</p>
+ *
+ * <p>Les appels utilisent le jeton Kernel du propriétaire de l'organisation conservé par
+ * {@link KernelSessionStore} ({@code X-Tenant-Id} = tenant de son espace, {@code X-Organization-Id}
+ * = id Kernel de l'organisation). Aucune erreur n'est propagée : un échec est journalisé en WARN
+ * (sans jeton ni corps de réponse) et l'agence reste en attente.</p>
+ */
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class KernelAgencyPushService {
+
+    /** L'envoi a lieu pendant la requête de modification : on le borne. */
+    static final Duration PUSH_TIMEOUT = Duration.ofSeconds(15);
+
+    private final KernelOrganizationAdapter kernelOrganizationAdapter;
+    private final KernelSessionStore kernelSessionStore;
+    private final UserRepositoryPort userRepository;
+    private final AgencyRepositoryPort agencyRepository;
+
+    /**
+     * Envoie une modification locale qui vient d'être enregistrée (drapeau d'attente déjà à vrai).
+     * Le {@code code} Kernel de l'agence (obligatoire dans {@code UpdateAgencyRequest}) est relu
+     * dans la liste des agences de l'organisation.
+     *
+     * @return l'agence, drapeau remis à faux si l'envoi a réussi ; jamais d'erreur
+     */
+    public Mono<AgencyEntity> pushLocalUpdate(OrganizationEntity org, AgencyEntity agency) {
+        if (!isLinked(org, agency)) {
+            return Mono.just(agency);
+        }
+        return ownerContext(org)
+                .flatMap(ctx -> findKernelCode(org.getKernelOrganizationId(), agency.getKernelAgencyId(), ctx)
+                        .flatMap(code -> patch(org.getKernelOrganizationId(), agency, code, ctx)))
+                .switchIfEmpty(Mono.defer(() -> pending(agency, "session Kernel du propriétaire absente"
+                        + " ou agence introuvable dans le Kernel")))
+                .onErrorResume(ex -> pending(agency, describe(ex)));
+    }
+
+    /**
+     * Synchronisation Kernel → Rental tombée sur une agence en attente : on retente l'envoi avec le
+     * jeton du propriétaire au lieu de recopier les champs du Kernel.
+     *
+     * @param kernelNode agence telle que listée par le Kernel (fournit le {@code code})
+     */
+    public Mono<AgencyEntity> retryPending(OrganizationEntity org, AgencyEntity agency, JsonNode kernelNode) {
+        if (!isLinked(org, agency)) {
+            return Mono.just(agency);
+        }
+        return ownerContext(org)
+                .flatMap(ctx -> retryPending(org.getKernelOrganizationId(), agency, kernelNode, ctx))
+                .switchIfEmpty(Mono.defer(() -> pending(agency, "session Kernel du propriétaire absente")))
+                .onErrorResume(ex -> pending(agency, describe(ex)));
+    }
+
+    /**
+     * Variante quand l'appelant détient déjà le contexte du propriétaire (synchronisation à la
+     * connexion, faite avec le jeton de son espace).
+     */
+    public Mono<AgencyEntity> retryPending(
+            UUID kernelOrgId, AgencyEntity agency, JsonNode kernelNode, KernelRequestContext ownerContext) {
+        String code = KernelResponseSupport.textOrNull(kernelNode, "code");
+        if (kernelOrgId == null || agency.getKernelAgencyId() == null || !hasText(code)) {
+            return pending(agency, "code Kernel de l'agence inconnu");
+        }
+        return patch(kernelOrgId, agency, code, ownerContext);
+    }
+
+    /** Corps {@code UpdateAgencyRequest} : champs que les synchronisations recopient depuis le Kernel. */
+    static Map<String, Object> buildUpdatePayload(AgencyEntity agency, String code) {
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("code", code);
+        payload.put("name", agency.getName());
+        payload.put("shortName", agency.getName());
+        payload.put("longName", agency.getName());
+        putIfText(payload, "city", agency.getCity());
+        putIfText(payload, "country", agency.getCountry());
+        putIfText(payload, "phone", agency.getPhone());
+        putIfText(payload, "email", agency.getEmail());
+        // Le Kernel appelle l'adresse « location » (pas de champ « address » dans UpdateAgencyRequest).
+        putIfText(payload, "location", agency.getAddress());
+        return payload;
+    }
+
+    private Mono<AgencyEntity> patch(UUID kernelOrgId, AgencyEntity agency, String code, KernelRequestContext ctx) {
+        return kernelOrganizationAdapter
+                .updateAgency(kernelOrgId, agency.getKernelAgencyId(), buildUpdatePayload(agency, code), ctx)
+                .timeout(PUSH_TIMEOUT)
+                .then(Mono.defer(() -> {
+                    agency.setKernelSyncPending(false);
+                    log.info("[kernel-agency-push] agence {} poussée au Kernel ({})",
+                            agency.getId(), agency.getKernelAgencyId());
+                    return agencyRepository.save(agency);
+                }))
+                .onErrorResume(ex -> pending(agency, describe(ex)));
+    }
+
+    private Mono<AgencyEntity> pending(AgencyEntity agency, String reason) {
+        // Déjà vrai en base (posé avant l'envoi) ; on le rétablit en mémoire si l'échec suit un succès partiel.
+        agency.setKernelSyncPending(true);
+        log.warn("[kernel-agency-push] modification de l'agence {} (Kernel {}) non envoyée au Kernel, "
+                        + "gardée en attente : {}",
+                agency.getId(), agency.getKernelAgencyId(), reason);
+        return Mono.just(agency);
+    }
+
+    private Mono<String> findKernelCode(UUID kernelOrgId, UUID kernelAgencyId, KernelRequestContext ctx) {
+        return kernelOrganizationAdapter.listAgencies(kernelOrgId, ctx)
+                .filter(node -> kernelAgencyId.toString().equalsIgnoreCase(
+                        KernelResponseSupport.textOrNull(node, "id")))
+                .next()
+                .mapNotNull(node -> KernelResponseSupport.textOrNull(node, "code"))
+                .filter(KernelAgencyPushService::hasText)
+                .timeout(PUSH_TIMEOUT);
+    }
+
+    /** Jeton Kernel du propriétaire de l'organisation (et tenant de son espace), s'il est connecté. */
+    private Mono<KernelRequestContext> ownerContext(OrganizationEntity org) {
+        if (org.getOwnerId() == null) {
+            return Mono.empty();
+        }
+        return userRepository.findById(org.getOwnerId())
+                .flatMap(owner -> Mono.justOrEmpty(kernelSessionStore.resolve(owner.getEmail()))
+                        .map(token -> KernelRequestContext.builder()
+                                .bearerToken(Optional.of(token))
+                                .tenantId(kernelSessionStore.resolveTenantId(owner.getEmail()))
+                                .organizationId(Optional.of(org.getKernelOrganizationId()))
+                                .build()));
+    }
+
+    private static boolean isLinked(OrganizationEntity org, AgencyEntity agency) {
+        return org != null && org.getKernelOrganizationId() != null && agency.getKernelAgencyId() != null;
+    }
+
+    private static void putIfText(Map<String, Object> payload, String key, String value) {
+        if (hasText(value)) {
+            payload.put(key, value.trim());
+        }
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
+    }
+
+    /**
+     * Type de l'erreur et code Kernel éventuel (préfixe « CODE: » des messages de l'adaptateur HTTP) :
+     * ni jeton, ni corps de réponse, ni valeur saisie.
+     */
+    private static String describe(Throwable ex) {
+        String message = ex.getMessage() != null ? ex.getMessage() : "";
+        int colon = message.indexOf(':');
+        String code = colon > 0 && colon <= 60 ? message.substring(0, colon) : "";
+        return ex.getClass().getSimpleName() + (code.isEmpty() ? "" : " — " + code);
+    }
+}
