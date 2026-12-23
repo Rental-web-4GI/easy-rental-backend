@@ -12,17 +12,14 @@ import com.yowyob.easyrental.modules.subscription.domain.port.in.SubscriptionUse
 import com.yowyob.easyrental.shared.enums.PaymentMethod;
 import com.yowyob.easyrental.modules.subscription.dto.SubscriptionResponseDTO;
 import com.yowyob.easyrental.modules.subscription.domain.port.out.SubscriptionPlanRepositoryPort;
-import com.yowyob.easyrental.kernel.application.KernelBusinessActorProvisioningService;
-import com.yowyob.easyrental.kernel.application.KernelOrganizationBootstrapService;
 import com.yowyob.easyrental.kernel.application.KernelLocalOrganizationLinkService;
-import com.yowyob.easyrental.kernel.application.KernelOwnerAssignmentService;
 import com.yowyob.easyrental.kernel.config.KernelClientProperties;
-import com.yowyob.easyrental.kernel.domain.KernelRequestContext;
 import com.yowyob.easyrental.kernel.infrastructure.KernelContextHolder;
 import com.yowyob.easyrental.kernel.infrastructure.KernelResponseSupport;
 import com.yowyob.easyrental.kernel.infrastructure.adapter.KernelOrganizationAdapter;
 import com.yowyob.easyrental.kernel.security.KernelAuthenticationToken;
 import com.yowyob.easyrental.modules.audit.domain.port.in.AuditUseCase;
+import com.yowyob.easyrental.shared.exception.HttpStatusException;
 import com.yowyob.easyrental.shared.exception.ValidationException;
 import com.yowyob.easyrental.shared.utils.PhoneNumbers;
 import com.yowyob.easyrental.modules.auth.domain.UserEntity;
@@ -30,6 +27,7 @@ import com.yowyob.easyrental.modules.auth.domain.port.out.UserRepositoryPort;
 import com.yowyob.easyrental.modules.organization.domain.OrganizationEntity;
 import com.yowyob.easyrental.modules.organization.domain.port.in.OrganizationUseCase;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.codec.multipart.FilePart;
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -37,8 +35,6 @@ import org.springframework.transaction.annotation.Transactional;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
-import java.util.HashMap;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -48,6 +44,10 @@ public class OrganizationUseCaseImpl implements OrganizationUseCase {
 
     /** Libellé du champ dans les messages d'erreur de téléphone. */
     private static final String ORG_PHONE_LABEL = "Téléphone de l'organisation";
+    /** Mode Kernel, aucune organisation Yowyob liée : elle se crée depuis l'assistant d'inscription. */
+    static final String ONBOARDING_WIZARD_REQUIRED = "ONBOARDING_WIZARD_REQUIRED: aucune organisation Yowyob "
+            + "n'est liée à votre compte. Créez-la depuis l'assistant d'inscription (étape « Organisation »), "
+            + "puis complétez ici le profil local.";
 
     private final OrganizationRepositoryPort organizationRepository;
     private final SubscriptionPlanRepositoryPort planRepository;
@@ -57,10 +57,7 @@ public class OrganizationUseCaseImpl implements OrganizationUseCase {
     private final SubscriptionUseCase subscriptionUseCase;
     private final KernelClientProperties kernelProperties;
     private final KernelOrganizationAdapter kernelOrganizationAdapter;
-    private final KernelOrganizationBootstrapService kernelOrganizationBootstrapService;
     private final KernelLocalOrganizationLinkService kernelLocalOrganizationLinkService;
-    private final KernelOwnerAssignmentService kernelOwnerAssignmentService;
-    private final KernelBusinessActorProvisioningService kernelBusinessActorProvisioningService;
     private final AgencyRepositoryPort agencyRepositoryPort;
     private final AuditUseCase auditUseCase;
 
@@ -149,119 +146,17 @@ public class OrganizationUseCaseImpl implements OrganizationUseCase {
                 .map(orgMapper::toDto);
     }
 
+    /**
+     * Mode Kernel : l'organisation Yowyob est créée par l'assistant d'inscription
+     * ({@code /api/owner-onboarding}, contrat {@code 2026-12-23-owner-onboarding-contract.md}), jamais
+     * ici. On relie seulement une organisation Kernel existante (ligne locale manquante) puis on
+     * enregistre les champs locaux ; ni attribution du rôle OWNER, ni création d'organisation Kernel.
+     */
     private Mono<OrgResponseDTO> kernelCompleteOnboarding(UserEntity user, OrgUpdateDTO request) {
         return kernelLocalOrganizationLinkService.ensureLocalOrganization(user, request)
-                .map(orgMapper::toDto)
-                .switchIfEmpty(Mono.defer(() -> createKernelOrganizationRemotely(user, request)));
-    }
-
-    private Mono<OrgResponseDTO> createKernelOrganizationRemotely(UserEntity user, OrgUpdateDTO request) {
-        return KernelContextHolder.current()
-                .flatMap(ctx -> {
-                    if (ctx.bearerToken().isEmpty()) {
-                        return Mono.error(new ValidationException(
-                                "Missing kernel session. Please sign in again."));
-                    }
-                    // Safety-net #1 : attribuer OWNER au user (idempotent).
-                    Mono<Void> ensureOwner = user.getKernelUserId() != null
-                            ? kernelOwnerAssignmentService.assignOwnerRole(user.getKernelUserId())
-                            : Mono.empty();
-                    // Safety-net #2 : créer + approuver le profil business actor si absent.
-                    // Retourne le PROFILE ID (à utiliser comme businessActorId, DIFFÉRENT de l'actorId user).
-                    return ensureOwner.then(
-                            kernelBusinessActorProvisioningService.ensureApprovedBusinessActor(
-                                    ctx, user.getFirstname(), user.getLastname(),
-                                    "ER-" + UUID.randomUUID().toString().substring(0, 8)))
-                            .switchIfEmpty(resolveKernelActorId(user, ctx))
-                            .map(businessActorProfileId -> new Object[]{ctx, businessActorProfileId});
-                })
-                .flatMap(pair -> {
-                    KernelRequestContext ctx = (KernelRequestContext) pair[0];
-                    UUID businessActorProfileId = (UUID) pair[1];
-                    // Choix du plan par défaut selon le type de compte du user
-                    String initialPlan = user.getAccountType() != null
-                            && "FREELANCE".equalsIgnoreCase(user.getAccountType())
-                            ? "FREELANCE_FREE" : "FREE";
-                    return planRepository.findByName(initialPlan)
-                        .switchIfEmpty(Mono.error(
-                                new ValidationException("Plan " + initialPlan + " not configured")))
-                        .flatMap(freePlan -> {
-                                    UUID actorId = businessActorProfileId;
-                                    Map<String, Object> orgPayload = new HashMap<>();
-                                    orgPayload.put("businessActorId", actorId.toString());
-                                    orgPayload.put("code", "ORG-" + UUID.randomUUID().toString()
-                                            .substring(0, 8).toUpperCase());
-                                    orgPayload.put("legalName", request.name());
-                                    orgPayload.put("displayName", request.name());
-                                    orgPayload.put("organizationType", "PRIVATE_COMPANY");
-
-                                    return kernelOrganizationAdapter.createOrganization(orgPayload, ctx)
-                                            .flatMap(kernelOrg -> {
-                                                UUID kernelOrgId = parseUuid(
-                                                        KernelResponseSupport.textOrNull(kernelOrg, "id"));
-                                                String governance = kernelOrg.path("governanceStatus")
-                                                        .asText("PENDING_APPROVAL");
-
-                                                // Propager le flag FREELANCE stocké sur le user au signup.
-                                                String accountType = user.getAccountType() != null
-                                                        && !user.getAccountType().isBlank()
-                                                        ? user.getAccountType()
-                                                        : "COMPANY";
-                                                OrganizationEntity org = OrganizationEntity.builder()
-                                                        .id(UUID.randomUUID())
-                                                        .ownerId(user.getId())
-                                                        .country("CM")
-                                                        .subscriptionPlanId(freePlan.getId())
-                                                        .subscriptionAutoRenew(true)
-                                                        .isVerified(false)
-                                                        .accountType(accountType)
-                                                        .isDriverBookingRequired(
-                                                                request.isDriverBookingRequired() != null
-                                                                        && request.isDriverBookingRequired())
-                                                        .kernelOrganizationId(kernelOrgId)
-                                                        .governanceStatus(governance)
-                                                        .isNewRecord(true)
-                                                        .build();
-                                                applyUpdateFields(org, request);
-                                                boolean isProfileComplete = checkProfileCompleteness(org);
-                                                org.setIsVerified(isProfileComplete);
-                                                org.setVerificationDate(isProfileComplete
-                                                        ? java.time.LocalDateTime.now() : null);
-
-                                                return organizationRepository.save(Objects.requireNonNull(org))
-                                                        .flatMap(savedOrg -> {
-                                                            if (user.getKernelActorId() == null) {
-                                                                user.setKernelActorId(actorId);
-                                                                return userRepository.save(user).thenReturn(savedOrg);
-                                                            }
-                                                            return Mono.just(savedOrg);
-                                                        })
-                                                        .flatMap(savedOrg -> kernelOrganizationBootstrapService
-                                                                .subscribeDefaultServices(kernelOrgId, ctx)
-                                                                .then(subscriptionUseCase
-                                                                        .createHistoryRecord(savedOrg.getId(),
-                                                                                freePlan.getName(), null))
-                                                                .thenReturn(savedOrg));
-                                            });
-                                });
-                })
-                .map(orgMapper::toDto);
-    }
-
-    private Mono<UUID> resolveKernelActorId(UserEntity user, KernelRequestContext context) {
-        if (user.getKernelActorId() != null) {
-            return Mono.just(user.getKernelActorId());
-        }
-        Map<String, Object> actorPayload = new HashMap<>();
-        String displayName = hasText(user.getFullname()) ? user.getFullname().trim() : user.getEmail();
-        actorPayload.put("name", displayName);
-        actorPayload.put("businessId", "ER-" + UUID.randomUUID().toString().substring(0, 8));
-        actorPayload.put("role", "OWNER");
-        actorPayload.put("type", "BUSINESS");
-        actorPayload.put("isIndividual", true);
-        actorPayload.put("isActive", true);
-        return kernelOrganizationAdapter.createBusinessActor(actorPayload, context)
-                .map(node -> parseUuid(KernelResponseSupport.textOrNull(node, "id")));
+                .flatMap(org -> finalizeOnboardingUpdate(org, request))
+                .switchIfEmpty(Mono.error(() -> new HttpStatusException(HttpStatus.CONFLICT,
+                        ONBOARDING_WIZARD_REQUIRED)));
     }
 
     private void applyUpdateFields(OrganizationEntity org, OrgUpdateDTO request) {
@@ -309,13 +204,6 @@ public class OrganizationUseCaseImpl implements OrganizationUseCase {
         if (request.isDriverBookingRequired() != null) {
             org.setIsDriverBookingRequired(request.isDriverBookingRequired());
         }
-    }
-
-    private UUID parseUuid(String value) {
-        if (value == null || value.isBlank()) {
-            return null;
-        }
-        return UUID.fromString(value);
     }
 
     @Transactional

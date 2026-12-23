@@ -2,7 +2,6 @@ package com.yowyob.easyrental.modules.auth.application;
 
 import com.yowyob.easyrental.config.EasyRentalProperties;
 import com.yowyob.easyrental.kernel.application.KernelOrganizationBootstrapService;
-import com.yowyob.easyrental.kernel.application.KernelOwnerAssignmentService;
 import com.yowyob.easyrental.kernel.application.KernelOwnerOrganizationSyncService;
 import com.yowyob.easyrental.kernel.application.KernelOwnerSpaceService;
 import com.yowyob.easyrental.kernel.application.KernelOwnerSpaceService.Outcome;
@@ -92,8 +91,6 @@ class AuthUseCaseImplOwnerSpaceTest {
     private KernelTpAdapter kernelTpAdapter;
     @Mock
     private AgencyRepositoryPort agencyRepository;
-    @Mock
-    private KernelOwnerAssignmentService kernelOwnerAssignmentService;
     @Mock
     private AuditUseCase auditUseCase;
     @Mock

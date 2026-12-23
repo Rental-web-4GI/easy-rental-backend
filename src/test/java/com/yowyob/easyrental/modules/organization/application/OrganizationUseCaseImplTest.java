@@ -7,10 +7,7 @@ import com.yowyob.easyrental.modules.audit.domain.port.in.AuditUseCase;
 import com.yowyob.easyrental.kernel.config.KernelClientProperties;
 import com.yowyob.easyrental.kernel.domain.KernelRequestContext;
 import com.yowyob.easyrental.kernel.infrastructure.KernelContextHolder;
-import com.yowyob.easyrental.kernel.application.KernelBusinessActorProvisioningService;
 import com.yowyob.easyrental.kernel.application.KernelLocalOrganizationLinkService;
-import com.yowyob.easyrental.kernel.application.KernelOrganizationBootstrapService;
-import com.yowyob.easyrental.kernel.application.KernelOwnerAssignmentService;
 import com.yowyob.easyrental.kernel.infrastructure.adapter.KernelOrganizationAdapter;
 import com.yowyob.easyrental.modules.auth.domain.UserEntity;
 import com.yowyob.easyrental.modules.auth.domain.port.out.UserRepositoryPort;
@@ -24,7 +21,9 @@ import com.yowyob.easyrental.modules.subscription.domain.port.in.SubscriptionUse
 import com.yowyob.easyrental.modules.subscription.domain.port.out.SubscriptionPlanRepositoryPort;
 import com.yowyob.easyrental.modules.subscription.domain.SubscriptionPlanEntity;
 import com.yowyob.easyrental.modules.subscription.dto.SubscriptionResponseDTO;
+import com.yowyob.easyrental.shared.exception.HttpStatusException;
 import org.junit.jupiter.api.BeforeEach;
+import org.springframework.http.HttpStatus;
 import org.junit.jupiter.api.Test;
 import com.yowyob.easyrental.shared.enums.PaymentMethod;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -61,10 +60,7 @@ class OrganizationUseCaseImplTest {
     @Mock private SubscriptionUseCase subscriptionUseCase;
     @Mock private KernelClientProperties kernelProperties;
     @Mock private KernelOrganizationAdapter kernelOrganizationAdapter;
-    @Mock private KernelOrganizationBootstrapService kernelOrganizationBootstrapService;
     @Mock private KernelLocalOrganizationLinkService kernelLocalOrganizationLinkService;
-    @Mock private KernelOwnerAssignmentService kernelOwnerAssignmentService;
-    @Mock private KernelBusinessActorProvisioningService kernelBusinessActorProvisioningService;
     @Mock private AgencyRepositoryPort agencyRepositoryPort;
     @Mock private AuditUseCase auditUseCase;
 
@@ -81,10 +77,7 @@ class OrganizationUseCaseImplTest {
                 subscriptionUseCase,
                 kernelProperties,
                 kernelOrganizationAdapter,
-                kernelOrganizationBootstrapService,
                 kernelLocalOrganizationLinkService,
-                kernelOwnerAssignmentService,
-                kernelBusinessActorProvisioningService,
                 agencyRepositoryPort,
                 auditUseCase);
         lenient().when(kernelProperties.isIntegrationEnabled()).thenReturn(false);
@@ -207,6 +200,105 @@ class OrganizationUseCaseImplTest {
         assertThat(entity.getRegistrationNumber()).isEqualTo("RC/DLA/2020/B/1234");
         assertThat(entity.getTaxNumber()).isEqualTo("M000123456789A");
         assertThat(entity.getIsDriverBookingRequired()).isTrue();
+    }
+
+    // ---------------------------------------------------------------- onboarding (POST /api/org/onboarding)
+
+    private static OrgUpdateDTO localProfile() {
+        return new OrgUpdateDTO("Kmer Auto", null, "Rue Njo-Njo", "Douala", null, null, null, null,
+                null, null, "media/logo.png", "RC/DLA/2020/B/1234", "M000123456789A", null);
+    }
+
+    private <T> Mono<T> asOwner(Mono<T> mono) {
+        return mono.contextWrite(ReactiveSecurityContextHolder.withAuthentication(
+                new UsernamePasswordAuthenticationToken("owner@test.com", null)));
+    }
+
+    @Test
+    void completeOnboarding_modeKernel_organisationLiee_metAJourSeulementLesChampsLocaux() {
+        UserEntity owner = UserEntity.builder().id(UUID.randomUUID()).email("owner@test.com").build();
+        OrganizationEntity linked = OrganizationEntity.builder().id(UUID.randomUUID()).ownerId(owner.getId())
+                .name("Kmer Auto").kernelOrganizationId(UUID.randomUUID()).build();
+        lenient().when(kernelProperties.isIntegrationEnabled()).thenReturn(true);
+        when(userRepository.findByEmail("owner@test.com")).thenReturn(Mono.just(owner));
+        when(organizationRepository.findByOwnerId(owner.getId())).thenReturn(Mono.just(linked));
+        when(organizationRepository.save(any())).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
+        when(orgMapper.toDto(any())).thenReturn(mock(OrgResponseDTO.class));
+
+        StepVerifier.create(asOwner(organizationUseCase.completeOnboarding(localProfile())))
+                .expectNextCount(1)
+                .verifyComplete();
+
+        assertThat(linked.getLogoUrl()).isEqualTo("media/logo.png");
+        assertThat(linked.getAddress()).isEqualTo("Rue Njo-Njo");
+        assertThat(linked.getRegistrationNumber()).isEqualTo("RC/DLA/2020/B/1234");
+        assertThat(linked.getTaxNumber()).isEqualTo("M000123456789A");
+        verify(kernelOrganizationAdapter, never()).createOrganization(any(), any());
+        verify(kernelOrganizationAdapter, never()).createBusinessActor(any(), any());
+        verify(planRepository, never()).findByName(any());
+    }
+
+    @Test
+    void completeOnboarding_modeKernel_organisationKernelSansLigneLocale_relieePuisMiseAJour() {
+        UserEntity owner = UserEntity.builder().id(UUID.randomUUID()).email("owner@test.com").build();
+        OrganizationEntity linked = OrganizationEntity.builder().id(UUID.randomUUID()).ownerId(owner.getId())
+                .kernelOrganizationId(UUID.randomUUID()).build();
+        when(kernelProperties.isIntegrationEnabled()).thenReturn(true);
+        when(userRepository.findByEmail("owner@test.com")).thenReturn(Mono.just(owner));
+        when(organizationRepository.findByOwnerId(owner.getId())).thenReturn(Mono.empty());
+        when(kernelLocalOrganizationLinkService.ensureLocalOrganization(eq(owner), any()))
+                .thenReturn(Mono.just(linked));
+        when(organizationRepository.save(any())).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
+        when(orgMapper.toDto(any())).thenReturn(mock(OrgResponseDTO.class));
+
+        StepVerifier.create(asOwner(organizationUseCase.completeOnboarding(localProfile())))
+                .expectNextCount(1)
+                .verifyComplete();
+
+        assertThat(linked.getTaxNumber()).isEqualTo("M000123456789A");
+        verify(kernelOrganizationAdapter, never()).createOrganization(any(), any());
+    }
+
+    @Test
+    void completeOnboarding_modeKernel_sansOrganisationYowyob_renvoieVersLAssistant() {
+        UserEntity owner = UserEntity.builder().id(UUID.randomUUID()).email("owner@test.com")
+                .kernelUserId(UUID.randomUUID()).build();
+        when(kernelProperties.isIntegrationEnabled()).thenReturn(true);
+        when(userRepository.findByEmail("owner@test.com")).thenReturn(Mono.just(owner));
+        when(organizationRepository.findByOwnerId(owner.getId())).thenReturn(Mono.empty());
+
+        StepVerifier.create(asOwner(organizationUseCase.completeOnboarding(localProfile())))
+                .expectErrorSatisfies(ex -> {
+                    assertThat(ex).isInstanceOf(HttpStatusException.class);
+                    assertThat(((HttpStatusException) ex).getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(ex.getMessage()).startsWith("ONBOARDING_WIZARD_REQUIRED")
+                            .contains("assistant d'inscription");
+                })
+                .verify();
+
+        verify(organizationRepository, never()).save(any());
+        verify(kernelOrganizationAdapter, never()).createOrganization(any(), any());
+    }
+
+    @Test
+    void completeOnboarding_modeLocal_creeLOrganisationLocale() {
+        UserEntity owner = UserEntity.builder().id(UUID.randomUUID()).email("owner@test.com").build();
+        SubscriptionPlanEntity free = SubscriptionPlanEntity.builder().id(UUID.randomUUID()).name("FREE").build();
+        when(userRepository.findByEmail("owner@test.com")).thenReturn(Mono.just(owner));
+        when(organizationRepository.findByOwnerId(owner.getId())).thenReturn(Mono.empty());
+        when(planRepository.findByName("FREE")).thenReturn(Mono.just(free));
+        when(organizationRepository.save(any())).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
+        when(subscriptionUseCase.createHistoryRecord(any(), eq("FREE"), any())).thenReturn(Mono.empty());
+        when(orgMapper.toDto(any())).thenReturn(mock(OrgResponseDTO.class));
+
+        StepVerifier.create(asOwner(organizationUseCase.completeOnboarding(localProfile())))
+                .expectNextCount(1)
+                .verifyComplete();
+
+        verify(organizationRepository).save(org.mockito.ArgumentMatchers.argThat(saved ->
+                owner.getId().equals(saved.getOwnerId()) && "Kmer Auto".equals(saved.getName())
+                        && saved.getKernelOrganizationId() == null));
+        verify(kernelLocalOrganizationLinkService, never()).ensureLocalOrganization(any(), any());
     }
 
     @Test
