@@ -12,6 +12,7 @@ import com.yowyob.easyrental.modules.subscription.domain.port.out.SubscriptionPl
 import com.yowyob.easyrental.modules.subscription.domain.SubscriptionPlanEntity;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -22,9 +23,12 @@ import reactor.test.StepVerifier;
 
 import java.util.UUID;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -44,8 +48,6 @@ class AgencyUseCaseImplTest {
     private KernelClientProperties kernelProperties;
     @Mock
     private com.yowyob.easyrental.modules.rating.domain.port.in.RatingUseCase ratingUseCase;
-    @Mock
-    private com.yowyob.easyrental.modules.auth.domain.port.out.UserRepositoryPort userRepository;
 
     @InjectMocks
     private AgencyUseCaseImpl agencyUseCase;
@@ -189,5 +191,44 @@ class AgencyUseCaseImplTest {
         StepVerifier.create(agencyUseCase.updateAgency(id, request))
                 .expectNext(dto)
                 .verifyComplete();
+    }
+
+    @Test
+    void agencyWithoutEmailShouldDisplayOrganizationEmailNotManagerEmail() {
+        UUID id = UUID.randomUUID();
+        UUID orgId = UUID.randomUUID();
+        AgencyEntity entity = AgencyEntity.builder()
+                .id(id).organizationId(orgId).name("Akwa").email(" ").managerId(UUID.randomUUID()).build();
+        OrganizationEntity org = OrganizationEntity.builder()
+                .id(orgId).email("contact@kmer-auto.cm").accountType("COMPANY").build();
+        when(agencyRepository.findById(id)).thenReturn(Mono.just(entity));
+        when(organizationRepository.findById(orgId)).thenReturn(Mono.just(org));
+        when(agencyMapper.toDto(any(), any(), any(), any())).thenReturn(mock(AgencyResponseDTO.class));
+
+        StepVerifier.create(agencyUseCase.getAgency(id))
+                .expectNextCount(1)
+                .verifyComplete();
+
+        ArgumentCaptor<AgencyEntity> captor = ArgumentCaptor.forClass(AgencyEntity.class);
+        verify(agencyMapper).toDto(captor.capture(), eq("COMPANY"), any(), any());
+        assertThat(captor.getValue().getEmail()).isEqualTo("contact@kmer-auto.cm");
+    }
+
+    @Test
+    void agencyOwnEmailShouldBeKept() {
+        UUID id = UUID.randomUUID();
+        UUID orgId = UUID.randomUUID();
+        AgencyEntity entity = AgencyEntity.builder()
+                .id(id).organizationId(orgId).name("Akwa").email("akwa@kmer-auto.cm").build();
+        OrganizationEntity org = OrganizationEntity.builder().id(orgId).email("contact@kmer-auto.cm").build();
+        when(agencyRepository.findById(id)).thenReturn(Mono.just(entity));
+        when(organizationRepository.findById(orgId)).thenReturn(Mono.just(org));
+        when(agencyMapper.toDto(any(), any(), any(), any())).thenReturn(mock(AgencyResponseDTO.class));
+
+        StepVerifier.create(agencyUseCase.getAgency(id))
+                .expectNextCount(1)
+                .verifyComplete();
+
+        assertThat(entity.getEmail()).isEqualTo("akwa@kmer-auto.cm");
     }
 }

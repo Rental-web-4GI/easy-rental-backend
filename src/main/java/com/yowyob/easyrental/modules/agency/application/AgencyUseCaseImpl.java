@@ -10,6 +10,7 @@ import com.yowyob.easyrental.modules.agency.dto.AgencyRequestDTO;
 import com.yowyob.easyrental.modules.agency.dto.AgencyResponseDTO;
 import com.yowyob.easyrental.modules.agency.mapper.AgencyMapper;
 import com.yowyob.easyrental.modules.agency.domain.port.out.AgencyRepositoryPort;
+import com.yowyob.easyrental.modules.organization.domain.OrganizationEntity;
 import com.yowyob.easyrental.modules.organization.domain.port.out.OrganizationRepositoryPort;
 import com.yowyob.easyrental.modules.subscription.domain.port.out.SubscriptionPlanRepositoryPort;
 import com.yowyob.easyrental.shared.events.AuditEvent;
@@ -26,6 +27,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -40,7 +42,6 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
     private final KernelClientProperties kernelProperties;
     private final KernelOrganizationAdapter kernelOrganizationAdapter;
     private final com.yowyob.easyrental.modules.rating.domain.port.in.RatingUseCase ratingUseCase;
-    private final com.yowyob.easyrental.modules.auth.domain.port.out.UserRepositoryPort userRepository;
 
     @Transactional
     public Mono<AgencyResponseDTO> createAgency(UUID orgId, AgencyRequestDTO request) {
@@ -322,29 +323,27 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
     }
 
     private Mono<AgencyResponseDTO> toDtoWithAccountType(AgencyEntity agency) {
-        Mono<String> accountTypeMono = agency.getOrganizationId() == null
-                ? Mono.just("")
+        Mono<Optional<OrganizationEntity>> orgMono = agency.getOrganizationId() == null
+                ? Mono.just(Optional.empty())
                 : organizationRepository.findById(agency.getOrganizationId())
-                        .map(org -> org.getAccountType() == null ? "" : org.getAccountType())
-                        .defaultIfEmpty("");
+                        .map(Optional::of)
+                        .defaultIfEmpty(Optional.empty());
         Mono<com.yowyob.easyrental.modules.rating.dto.RatingStatsDTO> statsMono =
                 ratingUseCase.getStatsForTarget("AGENCY", agency.getId())
                         .onErrorReturn(new com.yowyob.easyrental.modules.rating.dto.RatingStatsDTO(
                                 0.0, 0L, java.util.Map.of()));
-        // Option B : si l'agence n'a pas d'email propre, on résout celui du manager.
-        Mono<String> managerEmailMono = (isBlank(agency.getEmail()) && agency.getManagerId() != null)
-                ? userRepository.findById(agency.getManagerId())
-                        .map(u -> u.getEmail() == null ? "" : u.getEmail())
-                        .defaultIfEmpty("")
-                : Mono.just("");
-        return Mono.zip(accountTypeMono, statsMono, managerEmailMono)
+        return Mono.zip(orgMono, statsMono)
                 .map(t -> {
-                    if (isBlank(agency.getEmail()) && !t.getT3().isEmpty()) {
-                        agency.setEmail(t.getT3());
+                    OrganizationEntity org = t.getT1().orElse(null);
+                    // Agence sans email propre : on affiche l'email de contact de l'organisation
+                    // (jamais l'email personnel du manager). Valeur d'affichage seulement, non enregistrée.
+                    if (isBlank(agency.getEmail()) && org != null && !isBlank(org.getEmail())) {
+                        agency.setEmail(org.getEmail());
                     }
+                    String accountType = org == null || isBlank(org.getAccountType()) ? null : org.getAccountType();
                     return agencyMapper.toDto(
                             agency,
-                            t.getT1().isEmpty() ? null : t.getT1(),
+                            accountType,
                             t.getT2().average(),
                             t.getT2().count());
                 });
