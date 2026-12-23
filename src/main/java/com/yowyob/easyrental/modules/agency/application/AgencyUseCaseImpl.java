@@ -1,6 +1,9 @@
 package com.yowyob.easyrental.modules.agency.application;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import org.springframework.security.core.context.ReactiveSecurityContextHolder;
+import org.springframework.http.HttpStatus;
+import com.yowyob.easyrental.shared.exception.HttpStatusException;
 import com.yowyob.easyrental.kernel.application.KernelAgencyPushService;
 import com.yowyob.easyrental.kernel.config.KernelClientProperties;
 import com.yowyob.easyrental.kernel.infrastructure.KernelContextHolder;
@@ -54,6 +57,10 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
 
     @Transactional
     public Mono<AgencyResponseDTO> createAgency(UUID orgId, AgencyRequestDTO rawRequest) {
+        return ensureCallerOwnsOrganization(orgId).then(Mono.defer(() -> doCreateAgency(orgId, rawRequest)));
+    }
+
+    private Mono<AgencyResponseDTO> doCreateAgency(UUID orgId, AgencyRequestDTO rawRequest) {
         // Règles du formulaire (400 en français), puis téléphone d'agence : mobile ou fixe camerounais,
         // enregistré en E.164 (400 si invalide).
         return Mono.fromCallable(() -> {
@@ -434,6 +441,10 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
 
     @Transactional
     public Mono<AgencyResponseDTO> updateAgency(UUID id, AgencyRequestDTO request) {
+        return ensureCallerOwnsAgency(id).then(Mono.defer(() -> doUpdateAgency(id, request)));
+    }
+
+    private Mono<AgencyResponseDTO> doUpdateAgency(UUID id, AgencyRequestDTO request) {
         // Mise à jour partielle : un champ absent n'est pas modifié, mais un champ envoyé doit être valide.
         return Mono.fromRunnable(() -> AgencyRequestValidator.validate(request, false))
             .then(Mono.defer(() -> agencyRepository.findById(Objects.requireNonNull(id))))
@@ -534,6 +545,50 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
     }
 
     public Mono<Void> deleteAgency(UUID id) {
+        return ensureCallerOwnsAgency(id).then(Mono.defer(() -> doDeleteAgency(id)));
+    }
+
+    /**
+     * Un compte « organisation » ne gère que les agences de SA propriété (403 sinon). Les autres rôles
+     * (personnel autorisé par RBAC, admin) sont contrôlés par {@code @PreAuthorize} sur le contrôleur.
+     * Sans contexte de sécurité (appel interne), rien à vérifier.
+     */
+    private Mono<Void> ensureCallerOwnsOrganization(UUID orgId) {
+        return organizationCaller().flatMap(user -> checkOwner(user, orgId)).then();
+    }
+
+    private Mono<Void> ensureCallerOwnsAgency(UUID agencyId) {
+        // On ne relit l'agence que pour un compte « organisation ».
+        return organizationCaller()
+                .flatMap(user -> agencyRepository.findById(Objects.requireNonNull(agencyId))
+                        .flatMap(agency -> agency.getOrganizationId() == null
+                                ? Mono.<Void>empty()
+                                : checkOwner(user, agency.getOrganizationId())))
+                .then();
+    }
+
+    /** Utilisateur connecté s'il a le rôle ORGANIZATION ; vide sinon (autre rôle ou appel interne). */
+    private Mono<UserEntity> organizationCaller() {
+        return ReactiveSecurityContextHolder.getContext()
+                .map(ctx -> Optional.ofNullable(ctx.getAuthentication()))
+                .filter(auth -> auth.isPresent() && auth.get().getAuthorities().stream()
+                        .anyMatch(a -> "ROLE_ORGANIZATION".equals(a.getAuthority())))
+                .flatMap(auth -> userRepository.findByEmail(auth.get().getName())
+                        .switchIfEmpty(Mono.error(() -> new HttpStatusException(HttpStatus.FORBIDDEN,
+                                "Accès refusé à cette organisation."))));
+    }
+
+    private Mono<Void> checkOwner(UserEntity user, UUID orgId) {
+        return organizationRepository.findById(Objects.requireNonNull(orgId))
+                .switchIfEmpty(Mono.error(() -> new HttpStatusException(HttpStatus.NOT_FOUND,
+                        "Organisation introuvable.")))
+                .flatMap(org -> user.getId() != null && user.getId().equals(org.getOwnerId())
+                        ? Mono.<Void>empty()
+                        : Mono.error(new HttpStatusException(HttpStatus.FORBIDDEN,
+                                "Vous ne pouvez gérer que les agences de votre organisation.")));
+    }
+
+    private Mono<Void> doDeleteAgency(UUID id) {
         return agencyRepository.findById(Objects.requireNonNull(id))
                 .flatMap(agency -> agencyRepository.deleteById(id)
                         .then(organizationRepository.findById(agency.getOrganizationId()))
