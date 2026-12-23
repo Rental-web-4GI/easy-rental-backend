@@ -570,4 +570,48 @@ class RentalUseCaseImplTest {
                 .expectNextMatches(RentalInitResponse::isAllowed)
                 .verifyComplete();
     }
+
+    // --- Tarif obligatoire pour le mode choisi -------------------------------------------------
+
+    @Test
+    void hourlyCounterRentalWithoutVehicleHourlyPriceShouldBeRejected() {
+        stubCounterCreation(); // véhicule : prix par jour uniquement
+        LocalDateTime start = LocalDateTime.now().plusHours(1);
+        AgencyRentalRequest request = new AgencyRentalRequest("Client Name", "690000000", null, "CNI123",
+                vehicleId, null, start, start.plusHours(3), RentalType.HOURLY, null, null, null);
+
+        StepVerifier.create(rentalUseCase.createAgencyRental(agencyId, request))
+                .expectErrorMatches(e -> e instanceof ValidationException
+                        && e.getMessage().startsWith("Ce véhicule n'a pas de prix à l'heure"))
+                .verify();
+        verify(rentalRepository, never()).save(any());
+    }
+
+    @Test
+    void hourlyClientBookingWithoutVehicleHourlyPriceShouldBeRejected() {
+        UUID clientId = UUID.randomUUID();
+        stubClientBooking(clientId, null, UserEntity.builder().id(clientId).role("CLIENT").build());
+        LocalDateTime start = LocalDateTime.now().plusHours(1);
+        RentalInitRequest request = new RentalInitRequest(vehicleId, null, start, start.plusHours(2),
+                RentalType.HOURLY, "690000000", null);
+
+        StepVerifier.create(rentalUseCase.initiateRental(clientId, request))
+                .expectErrorMatches(e -> e instanceof ValidationException
+                        && e.getMessage().contains("pas de prix à l'heure"))
+                .verify();
+        verify(rentalRepository, never()).save(any());
+    }
+
+    @Test
+    void requirePricedForShouldRejectDriverWithoutRateForMode() {
+        PricingEntity vehicleRates = PricingEntity.builder().pricePerDay(BigDecimal.TEN)
+                .pricePerHour(BigDecimal.ONE).build();
+        PricingEntity driverDailyOnly = PricingEntity.builder().pricePerDay(BigDecimal.TEN).build();
+
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(() ->
+                RentalUseCaseImpl.requirePricedFor(RentalType.HOURLY, vehicleRates, null));
+        ValidationException e = org.junit.jupiter.api.Assertions.assertThrows(ValidationException.class, () ->
+                RentalUseCaseImpl.requirePricedFor(RentalType.HOURLY, vehicleRates, driverDailyOnly));
+        org.junit.jupiter.api.Assertions.assertTrue(e.getMessage().startsWith("Le chauffeur choisi n'a pas de tarif"));
+    }
 }

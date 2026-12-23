@@ -42,6 +42,7 @@ import com.yowyob.easyrental.shared.enums.NotificationReason;
 import com.yowyob.easyrental.shared.enums.NotificationResourceType;
 import com.yowyob.easyrental.shared.enums.PaymentMethod;
 import com.yowyob.easyrental.shared.enums.RentalStatus;
+import com.yowyob.easyrental.shared.enums.RentalType;
 import com.yowyob.easyrental.shared.enums.ResourceType;
 import com.yowyob.easyrental.shared.utils.PhoneNumbers;
 import lombok.RequiredArgsConstructor;
@@ -154,6 +155,8 @@ public class RentalUseCaseImpl implements RentalUseCase {
                         var driverPrice = tuple.getT2();
                         var agency = tuple.getT3();
 
+                        requirePricedFor(request.rentalType(), vehiclePrice,
+                            hasDriverSelected ? driverPrice : null);
                         BigDecimal rawBase = RentalDurationCalculator.computeBaseAmount(
                             request.startDate(), request.endDate(), request.rentalType(),
                             vehiclePrice, hasDriverSelected ? driverPrice : null);
@@ -308,6 +311,35 @@ public class RentalUseCaseImpl implements RentalUseCase {
                 .then();
     }
 
+    /**
+     * Tarif obligatoire pour le mode choisi (le prix à l'heure et le prix au mois sont facultatifs) :
+     * sans lui, la location serait facturée 0. Refus 400 avec un message en français.
+     *
+     * @param driverPrice tarif du chauffeur s'il est assigné, sinon {@code null}
+     */
+    static void requirePricedFor(RentalType type, PricingEntity vehiclePrice, PricingEntity driverPrice) {
+        if (!hasPositiveRate(vehiclePrice, type)) {
+            throw new ValidationException("Ce véhicule n'a pas de prix " + rentalTypeLabel(type)
+                    + " : choisissez un autre mode de location ou faites renseigner ce tarif.");
+        }
+        if (driverPrice != null && !hasPositiveRate(driverPrice, type)) {
+            throw new ValidationException("Le chauffeur choisi n'a pas de tarif " + rentalTypeLabel(type)
+                    + " : choisissez un autre chauffeur ou un autre mode de location.");
+        }
+    }
+
+    private static boolean hasPositiveRate(PricingEntity pricing, RentalType type) {
+        return RentalDurationCalculator.unitPrice(pricing, type).compareTo(BigDecimal.ZERO) > 0;
+    }
+
+    private static String rentalTypeLabel(RentalType type) {
+        return switch (type) {
+            case HOURLY -> "à l'heure";
+            case MONTHLY -> "au mois";
+            case DAILY -> "à la journée";
+        };
+    }
+
     /** Longueur maximale du n° de pièce d'identité (CNI ou passeport). */
     private static final int CNI_MAX_LENGTH = 50;
     private static final int EMAIL_MAX_LENGTH = 254;
@@ -380,6 +412,8 @@ public class RentalUseCaseImpl implements RentalUseCase {
                 var driverPrice = tuple.getT2();
                 var agency = tuple.getT3();
 
+                requirePricedFor(request.rentalType(), vehiclePrice,
+                    request.driverId() != null ? driverPrice : null);
                 BigDecimal baseAmount = RentalDurationCalculator.computeBaseAmount(
                     request.startDate(), request.endDate(), request.rentalType(),
                     vehiclePrice, request.driverId() != null ? driverPrice : null);

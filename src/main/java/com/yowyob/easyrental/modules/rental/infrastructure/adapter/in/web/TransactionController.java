@@ -31,7 +31,10 @@ public class TransactionController {
     @Operation(summary = "Détails d'une transaction (Client & Agence/Org)")
     @GetMapping("/{id}/details")
     public Mono<ResponseEntity<TransactionDetailResponseDTO>> getTransactionDetails(@PathVariable UUID id) {
-        return transactionUseCase.getTransactionDetails(id).map(ResponseEntity::ok);
+        return RentalViewPolicy.callerSeesFleetData()
+                .flatMap(fleet -> transactionUseCase.getTransactionDetails(id)
+                        .map(d -> fleet ? d : d.toClientView()))
+                .map(ResponseEntity::ok);
     }
 
     @Operation(summary = "CLIENT: Mes transactions (Historique paiements)")
