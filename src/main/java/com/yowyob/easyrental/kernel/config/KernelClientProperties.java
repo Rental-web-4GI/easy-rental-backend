@@ -24,6 +24,12 @@ public class KernelClientProperties {
     private String baseUrlOverride = "";
     private String clientId = "";
     private String apiKey = "";
+    /**
+     * Si renseignés, remplacent {@code clientId} / {@code apiKey}. Sert en prod : le docker-compose yowyob
+     * fixe KERNEL_CLIENT_ID sur une ancienne ClientApplication et n'est pas modifiable depuis ce dépôt.
+     */
+    private String clientIdOverride = "";
+    private String apiKeyOverride = "";
     private String tenantId = "11111111-1111-1111-1111-111111111111";
     private String jwksUri = "";
     /**
@@ -41,6 +47,16 @@ public class KernelClientProperties {
     /** URL effective du Kernel : {@code baseUrlOverride} si renseignée, sinon {@code baseUrl}. */
     public String getBaseUrl() {
         return baseUrlOverride != null && !baseUrlOverride.isBlank() ? baseUrlOverride : baseUrl;
+    }
+
+    /** ClientApplication effective : {@code clientIdOverride} si renseigné, sinon {@code clientId}. */
+    public String getClientId() {
+        return clientIdOverride != null && !clientIdOverride.isBlank() ? clientIdOverride : clientId;
+    }
+
+    /** Clé effective : {@code apiKeyOverride} si renseignée, sinon {@code apiKey}. */
+    public String getApiKey() {
+        return apiKeyOverride != null && !apiKeyOverride.isBlank() ? apiKeyOverride : apiKey;
     }
 
     public String resolvedJwksUri() {
