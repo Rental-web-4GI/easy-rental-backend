@@ -15,13 +15,13 @@ import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Mono;
 
 /**
- * Console admin — « Connexion Kernel » : état de la session applicative platform-admin
+ * Console admin — « Connexion Kernel » : état de la session applicative du compte de service
  * et saisie du code MFA reçu par email. Les réponses ne contiennent jamais de jeton.
  */
 @RestController
 @RequestMapping("/api/admin/kernel/session")
 @RequiredArgsConstructor
-@Tag(name = "Admin Kernel Session", description = "Session applicative Kernel platform-admin (admin only)")
+@Tag(name = "Admin Kernel Session", description = "Session applicative Kernel (compte de service) (admin only)")
 @SecurityRequirement(name = "bearerAuth")
 public class AdminKernelSessionController {
 
@@ -29,14 +29,14 @@ public class AdminKernelSessionController {
 
     public record ConfirmMfaRequest(String code) {}
 
-    @Operation(summary = "État de la session Kernel platform-admin (sans jeton)")
+    @Operation(summary = "État de la session Kernel du compte de service (sans jeton)")
     @GetMapping
     @PreAuthorize("hasRole('ADMIN')")
     public Mono<SessionState> getState() {
         return Mono.fromSupplier(appTokenProvider::getState);
     }
 
-    @Operation(summary = "Demander un code MFA (envoyé par email au détenteur du compte platform-admin)")
+    @Operation(summary = "Demander un code MFA (envoyé par email au détenteur du compte de service)")
     @PostMapping("/request-mfa")
     @PreAuthorize("hasRole('ADMIN')")
     public Mono<SessionState> requestMfa() {

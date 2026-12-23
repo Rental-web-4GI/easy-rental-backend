@@ -30,7 +30,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Jeton applicatif Kernel (compte platform-admin) pour les appels machine-à-machine
+ * Jeton applicatif Kernel (compte de service Rental) pour les appels machine-à-machine
  * (upload de fichiers, gouvernance des organisations, etc.) qui ne peuvent pas
  * s'appuyer sur la session d'un utilisateur.
  *
@@ -39,7 +39,7 @@ import java.util.concurrent.atomic.AtomicReference;
  *   <li><b>Connexion initiale</b> : discover-contexts puis select-context sur le contexte
  *       {@code kind=PLATFORM} (repli sur le premier contexte avec un WARN). Sur le Kernel dev,
  *       select-context répond {@code 202 nextStep=CONFIRM_MFA} : un code est envoyé
- *       <b>par email</b> au détenteur du compte platform-admin. Le provider garde le
+ *       <b>par email</b> au détenteur du compte de service. Le provider garde le
  *       {@code mfaToken} en mémoire et passe en {@link Status#MFA_REQUIRED}.</li>
  *   <li><b>Confirmation</b> : l'admin Rental saisit le code dans la console admin
  *       ({@code POST /api/admin/kernel/session/confirm-mfa}) → {@code /api/auth/login/mfa/confirm}
@@ -93,7 +93,7 @@ public class KernelAppTokenProvider {
             String lastError) {
     }
 
-    static final String SESSION_ID = KernelAppSessionEntity.PLATFORM_ADMIN_ID;
+    static final String SESSION_ID = KernelAppSessionEntity.SESSION_ID;
     /** Le planificateur renouvelle le jeton quand il expire dans moins de 2 min. */
     static final Duration REFRESH_MARGIN = Duration.ofMinutes(2);
     /** {@link #freshToken()} renvoie le jeton en cache s'il reste au moins 30 s. */
@@ -184,7 +184,7 @@ public class KernelAppTokenProvider {
 
     /**
      * Action explicite de l'admin : relance discover/select. Peut envoyer un email
-     * contenant un code au détenteur du compte platform-admin.
+     * contenant un code au détenteur du compte de service.
      */
     public Mono<SessionState> requestMfa() {
         Optional<ValidationException> guard = checkUsable();
@@ -193,7 +193,7 @@ public class KernelAppTokenProvider {
         }
         if (!credentialsConfigured()) {
             return Mono.error(new ValidationException(
-                    "KERNEL_UNCONFIGURED: identifiants admin Kernel non configurés."));
+                    "KERNEL_UNCONFIGURED: compte de service Kernel non configuré."));
         }
         Instant since = mfaPendingSince;
         if (since != null && since.plus(MFA_REQUEST_COOLDOWN).isAfter(now())) {
@@ -240,7 +240,7 @@ public class KernelAppTokenProvider {
                                 "KERNEL_MFA_REJECTED: le Kernel n'a pas renvoyé de jeton"
                                         + kernelMessage(reply.body())));
                     }
-                    log.info("[kernel-app-token] MFA confirmé — session platform-admin ouverte");
+                    log.info("[kernel-app-token] MFA confirmé — session du compte de service ouverte");
                     return applyAndPersist(bundle).then(Mono.fromSupplier(this::getState));
                 });
     }
@@ -287,7 +287,7 @@ public class KernelAppTokenProvider {
     private Mono<Boolean> startupLogin() {
         if (!credentialsConfigured()) {
             status = Status.UNCONFIGURED;
-            log.warn("[kernel-app-token] identifiants admin Kernel non configurés — pas de jeton applicatif");
+            log.warn("[kernel-app-token] compte de service Kernel non configuré — pas de jeton applicatif");
             return Mono.just(false);
         }
         return loginSingleFlight("startup")
@@ -446,8 +446,8 @@ public class KernelAppTokenProvider {
 
     private Mono<SelectOutcome> discoverAndSelect() {
         Map<String, Object> credentials = new HashMap<>();
-        credentials.put("principal", kernelProperties.getAdminUsername());
-        credentials.put("password", kernelProperties.getAdminPassword());
+        credentials.put("principal", kernelProperties.getServiceAccountUsername());
+        credentials.put("password", kernelProperties.getServiceAccountPassword());
         return postJson("/api/auth/discover-contexts", credentials)
                 .flatMap(reply -> {
                     if (!reply.is2xx()) {
@@ -537,7 +537,7 @@ public class KernelAppTokenProvider {
             status = Status.MFA_REQUIRED;
             lastError = null;
         }
-        log.warn("[kernel-app-token] MFA requis : code MFA envoyé par email au détenteur de platform-admin — "
+        log.warn("[kernel-app-token] MFA requis : code MFA envoyé par email au détenteur du compte de service — "
                 + "saisir le code via la console admin (Connexion Kernel). Aucune nouvelle demande ne sera "
                 + "envoyée automatiquement.");
     }
@@ -630,8 +630,8 @@ public class KernelAppTokenProvider {
     }
 
     private boolean credentialsConfigured() {
-        String username = kernelProperties.getAdminUsername();
-        String password = kernelProperties.getAdminPassword();
+        String username = kernelProperties.getServiceAccountUsername();
+        String password = kernelProperties.getServiceAccountPassword();
         return username != null && !username.isBlank() && password != null && !password.isBlank();
     }
 

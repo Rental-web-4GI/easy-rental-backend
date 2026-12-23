@@ -104,7 +104,7 @@ public class KernelFileAdapter {
                 .exchangeToMono(response -> response.bodyToMono(String.class)
                         .defaultIfEmpty("")
                         .flatMap(raw -> {
-                            log.info("[kernel-file] status={} body={}", response.statusCode(), raw);
+                            log.info("[kernel-file] status={} ({} octets)", response.statusCode(), raw.length());
                             if (!response.statusCode().is2xxSuccessful()) {
                                 return Mono.error(new RuntimeException(
                                         "Kernel file upload failed: " + response.statusCode() + " " + raw));

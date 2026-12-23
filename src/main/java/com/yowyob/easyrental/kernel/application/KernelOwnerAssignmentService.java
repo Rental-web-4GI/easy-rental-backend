@@ -13,7 +13,7 @@ import java.util.UUID;
 
 /**
  * Attribue le rôle OWNER (scope TENANT) à un utilisateur nouvellement inscrit,
- * en utilisant le token app-level (platform admin) obtenu via
+ * en utilisant le token app-level (compte de service) obtenu via
  * {@link KernelAppTokenProvider}. Sans ce rôle, {@code POST /api/organizations}
  * retourne 403 côté kernel.
  *

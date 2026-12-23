@@ -27,7 +27,7 @@ import java.util.UUID;
 
 /**
  * Endpoints admin plateforme pour la gouvernance des organisations
- * (approbation / rejet). Utilise le token app-level (platform admin)
+ * (approbation / rejet). Utilise le token app-level (compte de service)
  * via {@link KernelAppTokenProvider}.
  */
 @RestController

@@ -26,8 +26,13 @@ public class KernelClientProperties {
     private String apiKey = "";
     private String tenantId = "11111111-1111-1111-1111-111111111111";
     private String jwksUri = "";
-    private String adminUsername = "";
-    private String adminPassword = "";
+    /**
+     * Compte de service Kernel propre à Rental (compte machine fourni par Yowyob).
+     * Ne jamais y mettre platform-admin : sans compte de service, les fonctions qui en dépendent
+     * (envoi de fichiers, gouvernance des organisations) restent coupées.
+     */
+    private String serviceAccountUsername = "";
+    private String serviceAccountPassword = "";
     private int connectTimeoutMs = 5000;
     private int readTimeoutMs = 30000;
     private int fileUploadTimeoutMs = 300000;

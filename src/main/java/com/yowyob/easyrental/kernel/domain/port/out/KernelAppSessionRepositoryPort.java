@@ -4,7 +4,7 @@ import com.yowyob.easyrental.kernel.domain.KernelAppSessionEntity;
 import reactor.core.publisher.Mono;
 
 /**
- * Port sortant : persistance de la session applicative Kernel (platform-admin).
+ * Port sortant : persistance de la session applicative Kernel (compte de service).
  */
 public interface KernelAppSessionRepositoryPort {
 
