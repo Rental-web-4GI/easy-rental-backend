@@ -29,6 +29,7 @@ public class KernelResourceAdapter {
             KernelRequestContext context) {
         KernelRequestContext orgContext = KernelRequestContext.builder()
                 .bearerToken(context.bearerToken())
+                .tenantId(context.tenantId())
                 .organizationId(java.util.Optional.of(organizationId))
                 .agencyId(java.util.Optional.ofNullable(agencyId))
                 .build();

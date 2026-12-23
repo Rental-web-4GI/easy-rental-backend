@@ -68,6 +68,7 @@ public class KernelAdministrationAdapter {
             UUID organizationId, Map<String, Object> payload, KernelRequestContext context) {
         KernelRequestContext orgContext = KernelRequestContext.builder()
                 .bearerToken(context.bearerToken())
+                .tenantId(context.tenantId())
                 .organizationId(java.util.Optional.of(organizationId))
                 .agencyId(context.agencyId())
                 .build();
@@ -80,6 +81,7 @@ public class KernelAdministrationAdapter {
     public Flux<JsonNode> listEmployees(UUID organizationId, KernelRequestContext context) {
         KernelRequestContext orgContext = KernelRequestContext.builder()
                 .bearerToken(context.bearerToken())
+                .tenantId(context.tenantId())
                 .organizationId(java.util.Optional.of(organizationId))
                 .agencyId(context.agencyId())
                 .build();

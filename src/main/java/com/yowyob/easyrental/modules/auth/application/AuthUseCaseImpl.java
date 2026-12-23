@@ -3,6 +3,8 @@ package com.yowyob.easyrental.modules.auth.application;
 import com.yowyob.easyrental.config.EasyRentalProperties;
 import com.yowyob.easyrental.kernel.application.KernelOrganizationBootstrapService;
 import com.yowyob.easyrental.kernel.application.KernelOwnerAssignmentService;
+import com.yowyob.easyrental.kernel.application.KernelOwnerOrganizationSyncService;
+import com.yowyob.easyrental.kernel.application.KernelOwnerSpaceService;
 import com.yowyob.easyrental.kernel.application.KernelSessionStore;
 import com.yowyob.easyrental.kernel.application.KernelUsernameGenerator;
 import com.yowyob.easyrental.kernel.application.KernelUserMappingService;
@@ -12,6 +14,7 @@ import com.yowyob.easyrental.kernel.infrastructure.KernelContextHolder;
 import com.yowyob.easyrental.kernel.infrastructure.adapter.KernelAuthAdapter;
 import com.yowyob.easyrental.kernel.infrastructure.adapter.KernelOrganizationAdapter;
 import com.yowyob.easyrental.kernel.infrastructure.adapter.KernelTpAdapter;
+import com.yowyob.easyrental.kernel.infrastructure.dto.KernelLoginResult;
 import com.yowyob.easyrental.modules.audit.domain.port.in.AuditUseCase;
 import com.yowyob.easyrental.modules.auth.domain.UserEntity;
 import com.yowyob.easyrental.modules.auth.domain.port.in.AuthUseCase;
@@ -34,6 +37,7 @@ import com.yowyob.easyrental.shared.security.JwtUtil;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -73,6 +77,8 @@ public class AuthUseCaseImpl implements AuthUseCase {
     private final AgencyRepositoryPort agencyRepository;
     private final KernelOwnerAssignmentService kernelOwnerAssignmentService;
     private final AuditUseCase auditUseCase;
+    private final KernelOwnerSpaceService kernelOwnerSpaceService;
+    private final KernelOwnerOrganizationSyncService kernelOwnerOrganizationSyncService;
 
     @Override
     public Mono<AuthResponse> login(LoginRequest request) {
@@ -165,45 +171,189 @@ public class AuthUseCaseImpl implements AuthUseCase {
 
     @Override
     public Mono<AuthResponse> confirmMfa(String mfaToken, String code) {
+        // MFA déclenché par le select-context de l'espace du propriétaire : la confirmation doit
+        // porter le X-Tenant-Id de l'espace, mémorisé côté serveur sous ce mfaToken.
+        Optional<KernelOwnerSpaceService.PendingSpaceMfa> pendingSpace = kernelOwnerSpaceService.pendingMfa(mfaToken);
+        if (pendingSpace.isPresent()) {
+            KernelOwnerSpaceService.PendingSpaceMfa pending = pendingSpace.get();
+            return kernelOwnerSpaceService.confirmMfa(mfaToken, code, pending)
+                    .flatMap(result -> completeSpaceLogin(
+                            result, pending.tenantId(), pending.loginEmail(), null, null));
+        }
         return kernelAuthAdapter.confirmMfa(mfaToken, code)
                 .flatMap(result -> kernelUserMappingService.syncFromAccessToken(result.accessToken())
                         .flatMap(user -> issueAuthResponse(user, result.accessToken(), null)));
     }
 
+    /**
+     * Connexion déléguée au Kernel.
+     *
+     * <ul>
+     *   <li>Utilisateur local non propriétaire (ex. client Kernel) : login Kernel simple (inchangé).</li>
+     *   <li>Propriétaire (rôle ORGANIZATION) ou utilisateur inconnu localement : connexion dans son
+     *       espace Yowyob (discover-contexts → SHARED_SPACE → select-context, MFA possible), puis
+     *       synchronisation de ses organisations et agences. Sans espace SHARED_SPACE : login simple.</li>
+     * </ul>
+     */
     private Mono<AuthResponse> kernelLogin(LoginRequest request) {
-        // L'utilisateur saisit son email dans l'UI, mais Kernel attend le username
-        // qu'on a stocké dans kernel_principal au moment du signup. On regarde
-        // d'abord en base locale ; si pas de mapping (compte antérieur au patch),
-        // on tente avec l'email tel quel comme fallback.
-        String email = request.email() == null ? "" : request.email().trim();
-        return userRepository.findByEmail(email)
-                .map(user -> {
-                    String stored = user.getKernelPrincipal();
-                    return stored != null && !stored.isBlank() ? stored : email;
+        String input = request.email() == null ? "" : request.email().trim();
+        // Identifiant saisi = email local, ou nom d'utilisateur Kernel (kernel_principal).
+        return userRepository.findByEmail(input)
+                .switchIfEmpty(Mono.defer(() -> isKernelUsername(input)
+                        ? userRepository.findByKernelPrincipal(input)
+                        : Mono.empty()))
+                .map(Optional::of)
+                .defaultIfEmpty(Optional.empty())
+                .flatMap(localUser -> {
+                    if (localUser.isPresent() && !"ORGANIZATION".equalsIgnoreCase(localUser.get().getRole())) {
+                        // L'utilisateur saisit son email, mais Kernel attend le username stocké dans
+                        // kernel_principal au moment du signup (fallback : l'identifiant saisi).
+                        UserEntity user = localUser.get();
+                        String principal = hasText(user.getKernelPrincipal()) ? user.getKernelPrincipal() : input;
+                        return plainKernelLogin(request, principal, user.getEmail());
+                    }
+                    return ownerKernelLogin(request, input, localUser.orElse(null));
+                });
+    }
+
+    /**
+     * Résout le nom d'utilisateur Kernel (discover-contexts le refuse avec un email) puis ouvre
+     * l'espace du propriétaire : {@code kernel_principal} stocké, sinon l'identifiant saisi s'il
+     * n'est pas un email, sinon le {@code username} renvoyé par un login simple.
+     */
+    private Mono<AuthResponse> ownerKernelLogin(LoginRequest request, String input, UserEntity localUser) {
+        String loginEmail = localUser != null ? localUser.getEmail() : (input.contains("@") ? input : null);
+        String stored = localUser != null ? localUser.getKernelPrincipal() : null;
+        if (isKernelUsername(stored)) {
+            return openOwnerSpace(request, stored, loginEmail, null);
+        }
+        if (isKernelUsername(input)) {
+            return openOwnerSpace(request, input, loginEmail, null);
+        }
+        String loginPrincipal = hasText(stored) ? stored : input;
+        return kernelAuthAdapter.login(loginPrincipal, request.password())
+                .flatMap(result -> {
+                    if (result.mfaRequired()) {
+                        // Sans username, pas de discover-contexts possible : MFA du login simple.
+                        return Mono.just(AuthResponse.mfaRequired(result.mfaToken(), result.mfaChannel()));
+                    }
+                    if (!isKernelUsername(result.username())) {
+                        return completePlainLogin(result, loginPrincipal, loginEmail, request);
+                    }
+                    return openOwnerSpace(request, result.username(), loginEmail, result);
+                });
+    }
+
+    private Mono<AuthResponse> openOwnerSpace(
+            LoginRequest request, String principal, String loginEmail, KernelLoginResult plainResult) {
+        return kernelOwnerSpaceService.openOwnerSpace(principal, request.password(), loginEmail)
+                .map(Optional::of)
+                .onErrorResume(ex -> {
+                    log.warn("[auth] ouverture de l'espace Kernel impossible, repli sur la connexion simple : {}",
+                            ex.getClass().getSimpleName());
+                    return Mono.just(Optional.empty());
                 })
-                .defaultIfEmpty(email)
-                .flatMap(principal -> kernelAuthAdapter.login(principal, request.password())
-                        .flatMap(result -> {
-                            if (result.mfaRequired()) {
-                                return Mono.just(AuthResponse.mfaRequired(result.mfaToken(), result.mfaChannel()));
-                            }
-                            String token = result.accessToken();
-                            return kernelUserMappingService.syncFromKernelLogin(principal, token)
-                                    .flatMap(user -> issueAuthResponse(user, token, request));
-                        }));
+                .flatMap(space -> {
+                    if (space.isEmpty() || space.get().outcome() == KernelOwnerSpaceService.Outcome.NO_SPACE) {
+                        // Pas d'espace SHARED_SPACE (organisation pas encore créée sur le portail) :
+                        // comportement historique (login simple).
+                        return plainResult != null
+                                ? completePlainLogin(plainResult, principal, loginEmail, request)
+                                : plainKernelLogin(request, principal, loginEmail);
+                    }
+                    KernelLoginResult result = space.get().result();
+                    if (space.get().outcome() == KernelOwnerSpaceService.Outcome.MFA_REQUIRED) {
+                        return Mono.just(AuthResponse.mfaRequired(result.mfaToken(), result.mfaChannel()));
+                    }
+                    return completeSpaceLogin(result, space.get().tenantId(), loginEmail, principal, request);
+                });
+    }
+
+    private Mono<AuthResponse> plainKernelLogin(LoginRequest request, String principal, String loginEmail) {
+        return kernelAuthAdapter.login(principal, request.password())
+                .flatMap(result -> {
+                    if (result.mfaRequired()) {
+                        return Mono.just(AuthResponse.mfaRequired(result.mfaToken(), result.mfaChannel()));
+                    }
+                    return completePlainLogin(result, principal, loginEmail, request);
+                });
+    }
+
+    private Mono<AuthResponse> completePlainLogin(
+            KernelLoginResult result, String principal, String loginEmail, LoginRequest request) {
+        String token = result.accessToken();
+        // Email local en priorité : le principal peut être un username Kernel, qui ne doit pas
+        // remplacer l'email de l'utilisateur local.
+        String syncEmail = firstText(loginEmail, result.email(), principal);
+        return kernelUserMappingService.syncFromKernelLogin(syncEmail, token)
+                .flatMap(user -> rememberKernelPrincipal(user, firstText(result.username(), principal)))
+                .flatMap(user -> issueAuthResponse(user, token, request));
+    }
+
+    /** Jeton d'espace obtenu (select-context sans MFA, ou confirmation MFA). */
+    private Mono<AuthResponse> completeSpaceLogin(
+            KernelLoginResult result, String tenantId, String loginEmail, String principal, LoginRequest request) {
+        String token = result.accessToken();
+        String syncEmail = firstText(loginEmail, result.email());
+        Mono<UserEntity> userMono = syncEmail != null
+                ? kernelUserMappingService.syncFromKernelLogin(syncEmail, token)
+                : kernelUserMappingService.syncFromAccessToken(token);
+        return userMono
+                .flatMap(user -> rememberKernelPrincipal(user, firstText(principal, result.username())))
+                .flatMap(user -> issueAuthResponse(user, token, result.refreshToken(), tenantId, request));
+    }
+
+    /** Mémorise le username Kernel pour les prochaines connexions (discover-contexts l'exige). */
+    private Mono<UserEntity> rememberKernelPrincipal(UserEntity user, String principal) {
+        if (!isKernelUsername(principal) || hasText(user.getKernelPrincipal())) {
+            return Mono.just(user);
+        }
+        user.setKernelPrincipal(principal);
+        return userRepository.save(user).defaultIfEmpty(user);
+    }
+
+    private static boolean isKernelUsername(String value) {
+        return hasText(value) && !value.contains("@");
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
+    }
+
+    private static String firstText(String... values) {
+        for (String value : values) {
+            if (hasText(value)) {
+                return value.trim();
+            }
+        }
+        return null;
     }
 
     private Mono<AuthResponse> issueAuthResponse(UserEntity user, String kernelAccessToken, LoginRequest request) {
+        return issueAuthResponse(user, kernelAccessToken, null, null, request);
+    }
+
+    /**
+     * Réponse de connexion. Pour un propriétaire, le jeton Kernel reste côté serveur (session
+     * avec le tenant de son espace) et un JWT Rental est renvoyé ; ses organisations et agences
+     * sont synchronisées si le jeton est un jeton d'espace ({@code tenantId} non nul).
+     */
+    private Mono<AuthResponse> issueAuthResponse(UserEntity user, String kernelAccessToken, String refreshToken,
+                                                 String tenantId, LoginRequest request) {
         AuthResponse response;
+        Mono<Void> sync = Mono.empty();
         if ("ORGANIZATION".equalsIgnoreCase(user.getRole())) {
-            kernelSessionStore.store(user.getEmail(), kernelAccessToken);
+            kernelSessionStore.storeSession(user.getEmail(), kernelAccessToken, refreshToken, tenantId);
             response = AuthResponse.withToken(jwtUtil.generateToken(user.getEmail(), user.getRole()));
+            if (tenantId != null) {
+                sync = kernelOwnerOrganizationSyncService.syncOwnerOrganizations(user, kernelAccessToken, tenantId);
+            }
         } else {
             response = AuthResponse.withToken(kernelAccessToken);
         }
-        return ensureOrgActive(user).then(
+        return sync.then(Mono.defer(() -> ensureOrgActive(user))).then(Mono.defer(() ->
                 auditUseCase.record(user.getId(), "LOGIN_SUCCESS", "USER", user.getId(), null, null,
-                        buildLoginMetadata(request, user.getRole())).thenReturn(response));
+                        buildLoginMetadata(request, user.getRole())).thenReturn(response)));
     }
 
     private Mono<AuthResponse> localLogin(LoginRequest request) {
@@ -254,7 +404,9 @@ public class AuthUseCaseImpl implements AuthUseCase {
                 return kernelSessionStore.resolve(finalEmail)
                         .map(Mono::just)
                         .orElseGet(() -> kernelSessionStore.resolveRefreshToken(finalEmail)
-                                .map(refreshToken -> kernelAuthAdapter.refresh(refreshToken)
+                                .map(refreshToken -> kernelSessionStore.resolveTenantId(finalEmail)
+                                        .map(tenantId -> kernelAuthAdapter.refresh(refreshToken, tenantId))
+                                        .orElseGet(() -> kernelAuthAdapter.refresh(refreshToken))
                                         .doOnSuccess(result ->
                                                 kernelSessionStore.store(finalEmail, result.accessToken()))
                                         .onErrorResume(ex -> Mono.empty())

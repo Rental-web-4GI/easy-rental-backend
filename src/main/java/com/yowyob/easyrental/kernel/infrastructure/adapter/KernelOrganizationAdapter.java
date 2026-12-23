@@ -30,6 +30,7 @@ public class KernelOrganizationAdapter {
     public Mono<JsonNode> approveOrganization(UUID organizationId, String reason, KernelRequestContext context) {
         KernelRequestContext orgContext = KernelRequestContext.builder()
                 .bearerToken(context.bearerToken())
+                .tenantId(context.tenantId())
                 .organizationId(java.util.Optional.of(organizationId))
                 .agencyId(context.agencyId())
                 .build();
@@ -42,6 +43,7 @@ public class KernelOrganizationAdapter {
     public Mono<JsonNode> rejectOrganization(UUID organizationId, String reason, KernelRequestContext context) {
         KernelRequestContext orgContext = KernelRequestContext.builder()
                 .bearerToken(context.bearerToken())
+                .tenantId(context.tenantId())
                 .organizationId(java.util.Optional.of(organizationId))
                 .agencyId(context.agencyId())
                 .build();
@@ -54,6 +56,7 @@ public class KernelOrganizationAdapter {
     public Mono<JsonNode> subscribeService(UUID organizationId, String serviceCode, KernelRequestContext context) {
         KernelRequestContext orgContext = KernelRequestContext.builder()
                 .bearerToken(context.bearerToken())
+                .tenantId(context.tenantId())
                 .organizationId(java.util.Optional.of(organizationId))
                 .agencyId(context.agencyId())
                 .build();
@@ -90,6 +93,7 @@ public class KernelOrganizationAdapter {
     public Mono<JsonNode> getOrganization(UUID organizationId, KernelRequestContext context) {
         KernelRequestContext orgContext = KernelRequestContext.builder()
                 .bearerToken(context.bearerToken())
+                .tenantId(context.tenantId())
                 .organizationId(java.util.Optional.of(organizationId))
                 .agencyId(context.agencyId())
                 .build();
@@ -99,6 +103,7 @@ public class KernelOrganizationAdapter {
     public Mono<JsonNode> createAgency(UUID organizationId, Map<String, Object> payload, KernelRequestContext context) {
         KernelRequestContext orgContext = KernelRequestContext.builder()
                 .bearerToken(context.bearerToken())
+                .tenantId(context.tenantId())
                 .organizationId(java.util.Optional.of(organizationId))
                 .agencyId(context.agencyId())
                 .build();
@@ -108,6 +113,7 @@ public class KernelOrganizationAdapter {
     public Flux<JsonNode> listAgencies(UUID organizationId, KernelRequestContext context) {
         KernelRequestContext orgContext = KernelRequestContext.builder()
                 .bearerToken(context.bearerToken())
+                .tenantId(context.tenantId())
                 .organizationId(java.util.Optional.of(organizationId))
                 .agencyId(context.agencyId())
                 .build();

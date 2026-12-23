@@ -473,5 +473,6 @@
     <include file="db/changelog/changes/38-disputes.xml"/>
     <include file="db/changelog/changes/39-dedup-active-subscriptions.xml"/>
     <include file="db/changelog/changes/40-kernel-app-session.xml"/>
+    <include file="db/changelog/changes/41-organization-kernel-tenant.xml"/>
 
 </databaseChangeLog>

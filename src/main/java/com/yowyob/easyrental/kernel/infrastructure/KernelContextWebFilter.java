@@ -39,29 +39,22 @@ public class KernelContextWebFilter implements WebFilter {
         Optional<UUID> orgId = parseUuid(exchange.getRequest().getHeaders().getFirst("X-Organization-Id"));
         Optional<UUID> agencyId = parseUuid(exchange.getRequest().getHeaders().getFirst("X-Agency-Id"));
 
+        // JWT local Rental : on expose la session Kernel associée (jeton + tenant de l'espace), jamais
+        // le JWT local lui-même (le Kernel le refuse). Sinon, jeton Kernel fourni directement.
+        boolean localJwt = bearer.map(jwtUtil::validateToken).orElse(false);
+        Optional<String> localEmail = localJwt
+                ? Optional.ofNullable(jwtUtil.getUsernameFromToken(bearer.get()))
+                : Optional.empty();
+
         KernelRequestContext kernelContext = KernelRequestContext.builder()
-                .bearerToken(resolveKernelBearer(bearer))
+                .bearerToken(localJwt ? localEmail.flatMap(kernelSessionStore::resolve) : bearer)
+                .tenantId(localEmail.flatMap(kernelSessionStore::resolveTenantId))
                 .organizationId(orgId)
                 .agencyId(agencyId)
                 .build();
 
         return chain.filter(exchange)
                 .contextWrite(Context.of(KernelContextHolder.CONTEXT_KEY, kernelContext));
-    }
-
-    private Optional<String> resolveKernelBearer(Optional<String> bearer) {
-        if (bearer.isEmpty()) {
-            return bearer;
-        }
-        String token = bearer.get();
-        if (jwtUtil.validateToken(token)) {
-            // Local JWT: only expose the kernel session token if we actually have one.
-            // Never fall back to the local JWT — kernel rejects it (401).
-            String email = jwtUtil.getUsernameFromToken(token);
-            return kernelSessionStore.resolve(email);
-        }
-        // Non-local token — caller likely provided a kernel bearer directly
-        return bearer;
     }
 
     private Optional<UUID> parseUuid(String value) {

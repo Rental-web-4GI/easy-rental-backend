@@ -94,6 +94,7 @@ public class KernelLocalOrganizationLinkService {
                         .flatMap(freePlan -> {
                             KernelRequestContext orgContext = KernelRequestContext.builder()
                                     .bearerToken(ctx.bearerToken())
+                                    .tenantId(ctx.tenantId())
                                     .organizationId(Optional.of(kernelOrgId))
                                     .agencyId(ctx.agencyId())
                                     .build();
