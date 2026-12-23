@@ -25,6 +25,7 @@ import com.yowyob.easyrental.modules.vehicle.domain.port.out.VehicleRepositoryPo
 import com.yowyob.easyrental.modules.vehicle.dto.PricingUpdateDTO;
 import com.yowyob.easyrental.modules.vehicle.dto.ScheduleUpdateDTO;
 import com.yowyob.easyrental.modules.vehicle.dto.VehicleDetailResponseDTO;
+import com.yowyob.easyrental.modules.vehicle.dto.InsuranceDTO;
 import com.yowyob.easyrental.modules.vehicle.dto.VehicleRequestDTO;
 import com.yowyob.easyrental.modules.vehicle.dto.VehicleResponseDTO;
 import com.yowyob.easyrental.modules.vehicle.mapper.VehicleMapper;
@@ -34,6 +35,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
@@ -44,11 +46,14 @@ import reactor.test.StepVerifier;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -197,6 +202,72 @@ class VehicleUseCaseImplTest {
                         .contextWrite(ctx -> KernelContextHolder.withContext(ctx, kernelContext)))
                 .expectNextCount(1)
                 .verifyComplete();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void shouldCreateVehicleWithoutVinYearOrInsuranceExpiry() throws Exception {
+        UUID orgId = UUID.randomUUID();
+        UUID planId = UUID.randomUUID();
+        UUID agencyId = UUID.randomUUID();
+        OrganizationEntity org = OrganizationEntity.builder()
+                .id(orgId).subscriptionPlanId(planId).currentVehicles(0)
+                .kernelOrganizationId(UUID.randomUUID()).build();
+        SubscriptionPlanEntity plan = SubscriptionPlanEntity.builder()
+                .id(planId).name("FREE").maxVehicles(10).build();
+        VehicleRequestDTO request = new VehicleRequestDTO(
+                agencyId, categoryId, "LT-456-CE", "  ", "Toyota", "Yaris",
+                null, 5, 0.0, "AVAILABLE", null, "MANUAL",
+                null, null, null, new InsuranceDTO("", "", null), null, null);
+
+        when(kernelProperties.isIntegrationEnabled()).thenReturn(true);
+        when(organizationRepository.findById(orgId)).thenReturn(Mono.just(org));
+        when(agencyRepository.findById(agencyId)).thenReturn(Mono.just(
+                AgencyEntity.builder().id(agencyId).kernelAgencyId(UUID.randomUUID())
+                        .totalVehicles(0).activeVehicles(0).build()));
+        when(planRepository.findById(planId)).thenReturn(Mono.just(plan));
+        when(kernelResourceAdapter.createResource(any(), any(), any(), any()))
+                .thenReturn(Mono.just(JsonNodeFactory.instance.objectNode().put("id", UUID.randomUUID().toString())));
+        when(objectMapper.writeValueAsString(any())).thenReturn("{}");
+        when(vehicleRepository.save(any())).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
+        when(organizationRepository.save(any())).thenReturn(Mono.just(org));
+        when(agencyRepository.save(any())).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
+        stubEnrichVehicle();
+
+        StepVerifier.create(vehicleUseCase.createVehicle(orgId, request)
+                        .contextWrite(ctx -> KernelContextHolder.withContext(ctx, KernelRequestContext.builder()
+                                .bearerToken(java.util.Optional.of("token")).build())))
+                .expectNextCount(1)
+                .verifyComplete();
+
+        ArgumentCaptor<Map<String, Object>> payload =
+                ArgumentCaptor.forClass(Map.class);
+        verify(kernelResourceAdapter).createResource(any(), any(), payload.capture(), any());
+        assertThat(payload.getValue()).containsEntry("serialNumber", "LT-456-CE");
+        ArgumentCaptor<VehicleEntity> saved = ArgumentCaptor.forClass(VehicleEntity.class);
+        verify(vehicleRepository).save(saved.capture());
+        assertThat(saved.getValue().getVinNumber()).isNull();
+        assertThat(saved.getValue().getYearProduction()).isNull();
+    }
+
+    @Test
+    void updateShouldStoreBlankVinAsNull() throws Exception {
+        UUID id = sampleVehicle.getId();
+        sampleVehicle.setVinNumber("OLDVIN");
+        VehicleRequestDTO request = new VehicleRequestDTO(
+                sampleVehicle.getAgencyId(), categoryId, "AB-123", "", "Toyota", "Corolla",
+                null, 5, 0.0, "AVAILABLE", null, "AUTO", null, null, null, null, null, null);
+        when(vehicleRepository.findById(id)).thenReturn(Mono.just(sampleVehicle));
+        when(objectMapper.writeValueAsString(any())).thenReturn("{}");
+        when(vehicleRepository.save(any())).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
+        stubEnrichVehicle();
+
+        StepVerifier.create(vehicleUseCase.updateVehicle(id, request))
+                .expectNextCount(1)
+                .verifyComplete();
+
+        assertThat(sampleVehicle.getVinNumber()).isNull();
+        assertThat(sampleVehicle.getYearProduction()).isNull();
     }
 
     @Test

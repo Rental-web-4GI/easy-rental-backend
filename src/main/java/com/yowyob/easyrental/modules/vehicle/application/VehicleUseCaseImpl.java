@@ -215,7 +215,7 @@ public class VehicleUseCaseImpl implements VehicleUseCase {
                 .agencyId(request.agencyId())
                 .categoryId(request.categoryId())
                 .licencePlate(request.licencePlate())
-                .vinNumber(request.vinNumber())
+                .vinNumber(blankToNull(request.vinNumber()))
                 .brand(request.brand())
                 .model(request.model())
                 .yearProduction(request.yearProduction())
@@ -235,6 +235,14 @@ public class VehicleUseCaseImpl implements VehicleUseCase {
                 .rating(0.0)
                 .isNewRecord(true)
                 .build();
+    }
+
+    /**
+     * VIN facultatif : une chaîne vide est enregistrée NULL (la colonne vin_number est UNIQUE, plusieurs
+     * véhicules sans VIN ne doivent pas entrer en conflit). Le Kernel reçoit alors l'immatriculation.
+     */
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     private Mono<Void> updateAgencyVehicleStats(UUID agencyId, int increment) {
@@ -331,7 +339,7 @@ public class VehicleUseCaseImpl implements VehicleUseCase {
                     v.setAgencyId(request.agencyId());
                     v.setCategoryId(request.categoryId());
                     v.setLicencePlate(request.licencePlate());
-                    v.setVinNumber(request.vinNumber());
+                    v.setVinNumber(blankToNull(request.vinNumber()));
                     v.setBrand(request.brand());
                     v.setModel(request.model());
                     v.setYearProduction(request.yearProduction());
