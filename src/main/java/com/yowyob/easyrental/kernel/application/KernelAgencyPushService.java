@@ -144,18 +144,22 @@ public class KernelAgencyPushService {
                 .timeout(PUSH_TIMEOUT);
     }
 
-    /** Jeton Kernel du propriétaire de l'organisation (et tenant de son espace), s'il est connecté. */
+    /**
+     * Jeton Kernel du propriétaire de l'organisation (et tenant de son espace), renouvelé si besoin ;
+     * vide s'il n'a pas de session, erreur si elle a expiré (l'agence reste alors en attente).
+     */
     private Mono<KernelRequestContext> ownerContext(OrganizationEntity org) {
         if (org.getOwnerId() == null) {
             return Mono.empty();
         }
         return userRepository.findById(org.getOwnerId())
-                .flatMap(owner -> Mono.justOrEmpty(kernelSessionStore.resolve(owner.getEmail()))
-                        .map(token -> KernelRequestContext.builder()
-                                .bearerToken(Optional.of(token))
-                                .tenantId(kernelSessionStore.resolveTenantId(owner.getEmail()))
-                                .organizationId(Optional.of(org.getKernelOrganizationId()))
-                                .build()));
+                .flatMap(owner -> kernelSessionStore.freshSession(owner.getEmail()))
+                .map(session -> KernelRequestContext.builder()
+                        .bearerToken(Optional.of(session.accessToken()))
+                        .tenantId(Optional.ofNullable(session.tenantId()))
+                        .organizationId(Optional.of(org.getKernelOrganizationId()))
+                        .userSession(true)
+                        .build());
     }
 
     private static boolean isLinked(OrganizationEntity org, AgencyEntity agency) {

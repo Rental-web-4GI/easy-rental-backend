@@ -203,23 +203,36 @@ public class KernelAuthAdapter {
         return refresh(refreshToken, null);
     }
 
-    /** Renouvelle le jeton ; {@code tenantId} = tenant de l'espace du jeton ({@code null} = tenant Rental). */
+    /**
+     * Renouvelle le jeton ({@code POST /api/auth/refresh}, sans MFA) ; {@code tenantId} = tenant de
+     * l'espace du jeton ({@code null} = tenant Rental). Le résultat porte le nouveau refresh token
+     * quand le Kernel le fait tourner.
+     *
+     * <p>Erreurs : refresh refusé (HTTP 400, 401, 403 : refresh token expiré ou révoqué) →
+     * {@code KERNEL_REFRESH_REJECTED} ; autre échec → {@code KERNEL_REFRESH_FAILED}. Jamais de jeton
+     * ni de corps de réponse dans le message.</p>
+     */
     public Mono<KernelLoginResult> refresh(String refreshToken, String tenantId) {
         return kernelWebClient.post()
                 .uri("/api/auth/refresh")
                 .headers(headers -> applyMachineHeaders(headers, tenantId))
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(Map.of("refreshToken", refreshToken))
-                .exchangeToMono(response -> response.bodyToMono(JsonNode.class)
-                        .flatMap(body -> KernelResponseSupport.unwrapData(body)
-                                .map(data -> {
-                                    String newToken = resolveAccessToken(data);
-                                    if (newToken == null) {
-                                        throw new ValidationException(
-                                                "KERNEL_REFRESH_FAILED: Le refresh du token kernel a échoué.");
-                                    }
-                                    return KernelLoginResult.authenticated(newToken);
-                                })));
+                .exchangeToMono(response -> {
+                    int status = response.statusCode().value();
+                    if (status == 400 || status == 401 || status == 403) {
+                        return response.releaseBody().then(Mono.error(
+                                new ValidationException("KERNEL_REFRESH_REJECTED: HTTP " + status)));
+                    }
+                    return readData(response, "KERNEL_REFRESH_FAILED").map(data -> {
+                        KernelLoginResult result = toLoginResult(data);
+                        if (result == null || result.mfaRequired()) {
+                            throw new ValidationException(
+                                    "KERNEL_REFRESH_FAILED: Le refresh du token kernel a échoué.");
+                        }
+                        return result;
+                    });
+                });
     }
 
     public Mono<JsonNode> requestEmailVerification(KernelRequestContext context) {

@@ -21,7 +21,12 @@ public record KernelRequestContext(
          * Tenant Kernel à envoyer dans X-Tenant-Id à la place du tenant Rental configuré.
          * Renseigné quand le jeton est un jeton d'espace propriétaire (claim tid = tenant de l'espace).
          */
-        Optional<String> tenantId
+        Optional<String> tenantId,
+        /*
+         * Jeton (ou absence de jeton) d'une session utilisateur : jamais de repli sur le jeton
+         * applicatif (compte de service), même si le bearer est vide ou refusé.
+         */
+        boolean userSession
 ) {
 
     /** Canonical constructor : normalise null → Optional.empty() sur tous les champs. */
@@ -33,7 +38,8 @@ public record KernelRequestContext(
     }
 
     public static KernelRequestContext empty() {
-        return new KernelRequestContext(Optional.empty(), Optional.empty(), Optional.empty(), false, Optional.empty());
+        return new KernelRequestContext(Optional.empty(), Optional.empty(), Optional.empty(), false, Optional.empty(),
+                false);
     }
 
     /**
@@ -43,12 +49,13 @@ public record KernelRequestContext(
      * ils sont appelés avec un Authorization non vide.
      */
     public static KernelRequestContext publicEndpoint() {
-        return new KernelRequestContext(Optional.empty(), Optional.empty(), Optional.empty(), true, Optional.empty());
+        return new KernelRequestContext(Optional.empty(), Optional.empty(), Optional.empty(), true, Optional.empty(),
+                false);
     }
 
     /** Raccourci pour ne set que le bearer, org/agency restent Optional.empty(). */
     public static KernelRequestContext ofBearer(String token) {
         return new KernelRequestContext(Optional.ofNullable(token), Optional.empty(), Optional.empty(), false,
-                Optional.empty());
+                Optional.empty(), false);
     }
 }

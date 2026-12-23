@@ -13,6 +13,7 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yowyob.easyrental.kernel.domain.KernelRequestContext;
+import com.yowyob.easyrental.kernel.domain.KernelSessionExpiredException;
 import com.yowyob.easyrental.kernel.infrastructure.adapter.KernelOrganizationAdapter;
 import com.yowyob.easyrental.modules.agency.domain.AgencyEntity;
 import com.yowyob.easyrental.modules.agency.domain.port.out.AgencyRepositoryPort;
@@ -57,6 +58,9 @@ class KernelAgencyPushServiceTest {
     @InjectMocks
     private KernelAgencyPushService service;
 
+    private static final KernelSessionStore.OwnerSession OWNER_SESSION =
+            new KernelSessionStore.OwnerSession("space-token", "space-refresh", TENANT);
+
     private OrganizationEntity org;
     private AgencyEntity agency;
 
@@ -75,8 +79,7 @@ class KernelAgencyPushServiceTest {
 
     @Test
     void pushLocalUpdate_envoieLePatchAvecLeJetonDuProprietaire() throws Exception {
-        when(kernelSessionStore.resolve("owner@gmail.com")).thenReturn(Optional.of("space-token"));
-        when(kernelSessionStore.resolveTenantId("owner@gmail.com")).thenReturn(Optional.of(TENANT));
+        when(kernelSessionStore.freshSession("owner@gmail.com")).thenReturn(Mono.just(OWNER_SESSION));
         when(kernelOrganizationAdapter.listAgencies(eq(KERNEL_ORG_ID), any()))
                 .thenReturn(Flux.just(kernelAgency(UUID.randomUUID(), "AG-OTHER"), kernelAgency(KERNEL_AGENCY_ID,
                         "AG-1234")));
@@ -104,13 +107,13 @@ class KernelAgencyPushServiceTest {
         assertThat(ctx.getValue().bearerToken()).contains("space-token");
         assertThat(ctx.getValue().tenantId()).contains(TENANT);
         assertThat(ctx.getValue().organizationId()).contains(KERNEL_ORG_ID);
+        assertThat(ctx.getValue().userSession()).isTrue();
         verify(agencyRepository).save(agency);
     }
 
     @Test
     void pushLocalUpdate_echecDuKernel_modificationGardeeEnAttente() throws Exception {
-        when(kernelSessionStore.resolve("owner@gmail.com")).thenReturn(Optional.of("space-token"));
-        when(kernelSessionStore.resolveTenantId("owner@gmail.com")).thenReturn(Optional.of(TENANT));
+        when(kernelSessionStore.freshSession("owner@gmail.com")).thenReturn(Mono.just(OWNER_SESSION));
         when(kernelOrganizationAdapter.listAgencies(eq(KERNEL_ORG_ID), any()))
                 .thenReturn(Flux.just(kernelAgency(KERNEL_AGENCY_ID, "AG-1234")));
         when(kernelOrganizationAdapter.updateAgency(any(), any(), anyMap(), any()))
@@ -126,7 +129,7 @@ class KernelAgencyPushServiceTest {
 
     @Test
     void pushLocalUpdate_listeDesAgencesEnErreur_pasDErreurPropagee() {
-        when(kernelSessionStore.resolve("owner@gmail.com")).thenReturn(Optional.of("space-token"));
+        when(kernelSessionStore.freshSession("owner@gmail.com")).thenReturn(Mono.just(OWNER_SESSION));
         when(kernelOrganizationAdapter.listAgencies(eq(KERNEL_ORG_ID), any()))
                 .thenReturn(Flux.error(new ValidationException("KERNEL_UNAVAILABLE: injoignable")));
 
@@ -139,7 +142,7 @@ class KernelAgencyPushServiceTest {
 
     @Test
     void pushLocalUpdate_sansSessionKernelDuProprietaire_rienNEstEnvoye() {
-        when(kernelSessionStore.resolve("owner@gmail.com")).thenReturn(Optional.empty());
+        when(kernelSessionStore.freshSession("owner@gmail.com")).thenReturn(Mono.empty());
 
         StepVerifier.create(service.pushLocalUpdate(org, agency))
                 .expectNextMatches(kept -> Boolean.TRUE.equals(kept.getKernelSyncPending()))
@@ -147,6 +150,18 @@ class KernelAgencyPushServiceTest {
 
         verifyNoInteractions(kernelOrganizationAdapter);
         verify(agencyRepository, never()).save(any());
+    }
+
+    @Test
+    void pushLocalUpdate_sessionKernelExpiree_resteEnAttenteSansCompteDeService() {
+        when(kernelSessionStore.freshSession("owner@gmail.com"))
+                .thenReturn(Mono.error(new KernelSessionExpiredException()));
+
+        StepVerifier.create(service.pushLocalUpdate(org, agency))
+                .expectNextMatches(kept -> Boolean.TRUE.equals(kept.getKernelSyncPending()))
+                .verifyComplete();
+
+        verifyNoInteractions(kernelOrganizationAdapter);
     }
 
     @Test

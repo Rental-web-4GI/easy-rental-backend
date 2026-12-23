@@ -4,6 +4,7 @@ import com.yowyob.easyrental.config.EasyRentalProperties;
 import com.yowyob.easyrental.kernel.application.KernelOwnerOrganizationSyncService;
 import com.yowyob.easyrental.kernel.application.KernelOwnerSpaceService;
 import com.yowyob.easyrental.kernel.application.KernelSessionStore;
+import com.yowyob.easyrental.kernel.domain.KernelSessionExpiredException;
 import com.yowyob.easyrental.kernel.application.KernelUsernameGenerator;
 import com.yowyob.easyrental.kernel.application.KernelUserMappingService;
 import com.yowyob.easyrental.kernel.config.KernelClientProperties;
@@ -182,7 +183,8 @@ public class AuthUseCaseImpl implements AuthUseCase {
         }
         return kernelAuthAdapter.confirmMfa(mfaToken, code)
                 .flatMap(result -> kernelUserMappingService.syncFromAccessToken(result.accessToken())
-                        .flatMap(user -> issueAuthResponse(user, result.accessToken(), null)));
+                        .flatMap(user -> issueAuthResponse(user, result.accessToken(), result.refreshToken(),
+                                null, null)));
     }
 
     /**
@@ -295,7 +297,7 @@ public class AuthUseCaseImpl implements AuthUseCase {
         String syncEmail = firstText(loginEmail, result.email(), principal);
         return kernelUserMappingService.syncFromKernelLogin(syncEmail, token)
                 .flatMap(user -> rememberKernelPrincipal(user, firstText(result.username(), principal)))
-                .flatMap(user -> issueAuthResponse(user, token, request));
+                .flatMap(user -> issueAuthResponse(user, token, result.refreshToken(), null, request));
     }
 
     /** Jeton d'espace obtenu (select-context sans MFA, ou confirmation MFA). */
@@ -335,10 +337,6 @@ public class AuthUseCaseImpl implements AuthUseCase {
             }
         }
         return null;
-    }
-
-    private Mono<AuthResponse> issueAuthResponse(UserEntity user, String kernelAccessToken, LoginRequest request) {
-        return issueAuthResponse(user, kernelAccessToken, null, null, request);
     }
 
     /**
@@ -413,26 +411,36 @@ public class AuthUseCaseImpl implements AuthUseCase {
         if (jwtUtil.validateToken(oldToken)) {
             String email = jwtUtil.getUsernameFromToken(oldToken);
             if (kernelProperties.isIntegrationEnabled()) {
-                final String finalEmail = email;
-                return kernelSessionStore.resolve(finalEmail)
-                        .map(Mono::just)
-                        .orElseGet(() -> kernelSessionStore.resolveRefreshToken(finalEmail)
-                                .map(refreshToken -> kernelSessionStore.resolveTenantId(finalEmail)
-                                        .map(tenantId -> kernelAuthAdapter.refresh(refreshToken, tenantId))
-                                        .orElseGet(() -> kernelAuthAdapter.refresh(refreshToken))
-                                        .doOnSuccess(result ->
-                                                kernelSessionStore.store(finalEmail, result.accessToken()))
-                                        .onErrorResume(ex -> Mono.empty())
-                                        .thenReturn("refreshed"))
-                                .orElse(Mono.just("no-kernel-session")))
-                        .then(userRepository.findByEmail(finalEmail))
-                        .map(user -> AuthResponse.withToken(jwtUtil.generateToken(user.getEmail(), user.getRole())));
+                // Propriétaire : le JWT Rental n'est prolongé que si sa session Kernel l'est aussi
+                // (renouvelée au besoin) ; sinon 401, le frontend revient à la connexion.
+                return userRepository.findByEmail(email)
+                        .flatMap(user -> ensureOwnerKernelSession(user)
+                                .thenReturn(AuthResponse.withToken(
+                                        jwtUtil.generateToken(user.getEmail(), user.getRole()))));
             }
             return userRepository.findByEmail(email)
                     .map(user -> AuthResponse.withToken(jwtUtil.generateToken(user.getEmail(), user.getRole())));
         }
         return Mono.error(new com.yowyob.easyrental.shared.exception.ValidationException(
                 "SESSION_EXPIRED: Token invalide ou expiré. Veuillez vous reconnecter."));
+    }
+
+    /**
+     * Session Kernel du propriétaire renouvelée si besoin ; absente ou expirée → 401. Kernel injoignable :
+     * le JWT est tout de même prolongé (la session sera renouvelée au prochain appel).
+     */
+    private Mono<Void> ensureOwnerKernelSession(UserEntity user) {
+        if (!"ORGANIZATION".equalsIgnoreCase(user.getRole())) {
+            return Mono.empty();
+        }
+        return kernelSessionStore.freshSession(user.getEmail())
+                .switchIfEmpty(Mono.error(KernelSessionExpiredException::new))
+                .onErrorResume(ex -> !(ex instanceof KernelSessionExpiredException), ex -> {
+                    log.warn("[auth] session Kernel non renouvelée au refresh du JWT : {}",
+                            ex.getClass().getSimpleName());
+                    return Mono.empty();
+                })
+                .then();
     }
 
     private static final String CLIENT_EMAIL_VERIFICATION_MESSAGE =
@@ -762,15 +770,9 @@ public class AuthUseCaseImpl implements AuthUseCase {
         }
         return ReactiveSecurityContextHolder.getContext()
                 .map(ctx -> ctx.getAuthentication().getName())
-                .flatMap(email -> {
-                    String kernelToken = kernelSessionStore.resolve(email)
-                            .orElseThrow(() -> new com.yowyob.easyrental.shared.exception.ValidationException(
-                                    "SESSION_REQUIRED: Connectez-vous avant de demander la vérification email."));
-                    KernelRequestContext ctx = KernelRequestContext.builder()
-                            .bearerToken(java.util.Optional.of(kernelToken))
-                            .build();
-                    return kernelAuthAdapter.requestEmailVerification(ctx);
-                })
+                .flatMap(email -> userKernelContext(email,
+                        "SESSION_REQUIRED: Connectez-vous avant de demander la vérification email."))
+                .flatMap(kernelAuthAdapter::requestEmailVerification)
                 .then();
     }
 
@@ -781,16 +783,21 @@ public class AuthUseCaseImpl implements AuthUseCase {
         }
         return ReactiveSecurityContextHolder.getContext()
                 .map(ctx -> ctx.getAuthentication().getName())
-                .flatMap(email -> {
-                    String kernelToken = kernelSessionStore.resolve(email)
-                            .orElseThrow(() -> new com.yowyob.easyrental.shared.exception.ValidationException(
-                                    "SESSION_REQUIRED: Connectez-vous avant de confirmer la vérification email."));
-                    KernelRequestContext ctx = KernelRequestContext.builder()
-                            .bearerToken(java.util.Optional.of(kernelToken))
-                            .build();
-                    return kernelAuthAdapter.confirmEmailVerification(verificationToken, ctx);
-                })
+                .flatMap(email -> userKernelContext(email,
+                        "SESSION_REQUIRED: Connectez-vous avant de confirmer la vérification email."))
+                .flatMap(ctx -> kernelAuthAdapter.confirmEmailVerification(verificationToken, ctx))
                 .then();
+    }
+
+    /** Contexte Kernel de la session de l'utilisateur (jeton renouvelé si besoin, tenant de l'espace). */
+    private Mono<KernelRequestContext> userKernelContext(String email, String missingSessionMessage) {
+        return kernelSessionStore.freshSession(email)
+                .switchIfEmpty(Mono.error(() -> new ValidationException(missingSessionMessage)))
+                .map(session -> KernelRequestContext.builder()
+                        .bearerToken(Optional.of(session.accessToken()))
+                        .tenantId(Optional.ofNullable(session.tenantId()))
+                        .userSession(true)
+                        .build());
     }
 
     private Mono<Void> syncClientToKernel(UserEntity savedUser, KernelRequestContext ctx) {

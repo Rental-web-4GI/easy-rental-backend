@@ -34,12 +34,19 @@ public class OwnerKernelSessions {
         if (dedicated.isPresent()) {
             return Mono.just(Optional.of(Session.system(dedicated.get())));
         }
-        if (sessionStore.resolveTenantId(email).isEmpty()) {
-            Optional<String> main = sessionStore.resolve(email);
-            if (main.isPresent()) {
-                return Mono.just(Optional.of(Session.system(main.get())));
-            }
-        }
+        // Session principale sur le tenant Rental : c'est elle qu'on renouvelle (même session Kernel
+        // que le jeton système ; le store recopie le nouveau refresh token dans l'emplacement système).
+        return sessionStore.freshSession(email)
+                .filter(main -> main.tenantId() == null)
+                .map(main -> Optional.of(Session.system(main.accessToken())))
+                .onErrorResume(ex -> {
+                    log.info("[owner-onboarding] session principale inutilisable : {}", ex.getClass().getSimpleName());
+                    return Mono.empty();
+                })
+                .switchIfEmpty(Mono.defer(() -> refreshSystem(email)));
+    }
+
+    private Mono<Optional<Session>> refreshSystem(String email) {
         Optional<String> refresh = sessionStore.resolveSystemRefreshToken(email);
         if (refresh.isEmpty()) {
             return Mono.just(Optional.empty());
@@ -47,9 +54,6 @@ public class OwnerKernelSessions {
         return kernelPort.refreshSystemSession(refresh.get())
                 .map(session -> {
                     sessionStore.storeSystemSession(email, session.accessToken(), session.refreshToken());
-                    if (sessionStore.resolveTenantId(email).isEmpty()) {
-                        sessionStore.store(email, session.accessToken());
-                    }
                     return Optional.of(session);
                 })
                 .onErrorResume(ex -> {
@@ -59,7 +63,10 @@ public class OwnerKernelSessions {
                 });
     }
 
-    /** Jeton d'espace (session principale avec tenant), s'il existe. */
+    /**
+     * Jeton d'espace (session principale avec tenant), s'il existe. Lecture sans renouvellement :
+     * le filtre {@code KernelContextWebFilter} a déjà renouvelé la session au début de la requête.
+     */
     public Optional<Session> space(String email) {
         Optional<String> tenant = sessionStore.resolveTenantId(email);
         if (tenant.isEmpty()) {

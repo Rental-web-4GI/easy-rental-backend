@@ -96,6 +96,7 @@ public class KernelLocalOrganizationLinkService {
                             KernelRequestContext orgContext = KernelRequestContext.builder()
                                     .bearerToken(ctx.bearerToken())
                                     .tenantId(ctx.tenantId())
+                                    .userSession(ctx.userSession())
                                     .organizationId(Optional.of(kernelOrgId))
                                     .agencyId(ctx.agencyId())
                                     .build();

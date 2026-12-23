@@ -305,6 +305,7 @@ public class StaffUseCaseImpl implements StaffUseCase {
         return KernelRequestContext.builder()
                 .bearerToken(ctx.bearerToken())
                 .tenantId(ctx.tenantId())
+                .userSession(ctx.userSession())
                 .organizationId(Optional.of(org.getKernelOrganizationId()))
                 .agencyId(ctx.agencyId())
                 .build();

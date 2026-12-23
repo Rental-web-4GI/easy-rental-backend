@@ -476,5 +476,6 @@
     <include file="db/changelog/changes/41-organization-kernel-tenant.xml"/>
     <include file="db/changelog/changes/42-users-owner-onboarding.xml"/>
     <include file="db/changelog/changes/43-agency-kernel-sync-pending.xml"/>
+    <include file="db/changelog/changes/44-kernel-owner-session.xml"/>
 
 </databaseChangeLog>

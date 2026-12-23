@@ -31,6 +31,7 @@ public class KernelOrganizationAdapter {
         KernelRequestContext orgContext = KernelRequestContext.builder()
                 .bearerToken(context.bearerToken())
                 .tenantId(context.tenantId())
+                .userSession(context.userSession())
                 .organizationId(java.util.Optional.of(organizationId))
                 .agencyId(context.agencyId())
                 .build();
@@ -44,6 +45,7 @@ public class KernelOrganizationAdapter {
         KernelRequestContext orgContext = KernelRequestContext.builder()
                 .bearerToken(context.bearerToken())
                 .tenantId(context.tenantId())
+                .userSession(context.userSession())
                 .organizationId(java.util.Optional.of(organizationId))
                 .agencyId(context.agencyId())
                 .build();
@@ -57,6 +59,7 @@ public class KernelOrganizationAdapter {
         KernelRequestContext orgContext = KernelRequestContext.builder()
                 .bearerToken(context.bearerToken())
                 .tenantId(context.tenantId())
+                .userSession(context.userSession())
                 .organizationId(java.util.Optional.of(organizationId))
                 .agencyId(context.agencyId())
                 .build();
@@ -94,6 +97,7 @@ public class KernelOrganizationAdapter {
         KernelRequestContext orgContext = KernelRequestContext.builder()
                 .bearerToken(context.bearerToken())
                 .tenantId(context.tenantId())
+                .userSession(context.userSession())
                 .organizationId(java.util.Optional.of(organizationId))
                 .agencyId(context.agencyId())
                 .build();
@@ -104,6 +108,7 @@ public class KernelOrganizationAdapter {
         KernelRequestContext orgContext = KernelRequestContext.builder()
                 .bearerToken(context.bearerToken())
                 .tenantId(context.tenantId())
+                .userSession(context.userSession())
                 .organizationId(java.util.Optional.of(organizationId))
                 .agencyId(context.agencyId())
                 .build();
@@ -114,6 +119,7 @@ public class KernelOrganizationAdapter {
         KernelRequestContext orgContext = KernelRequestContext.builder()
                 .bearerToken(context.bearerToken())
                 .tenantId(context.tenantId())
+                .userSession(context.userSession())
                 .organizationId(java.util.Optional.of(organizationId))
                 .agencyId(context.agencyId())
                 .build();
@@ -135,6 +141,7 @@ public class KernelOrganizationAdapter {
         KernelRequestContext orgContext = KernelRequestContext.builder()
                 .bearerToken(context.bearerToken())
                 .tenantId(context.tenantId())
+                .userSession(context.userSession())
                 .organizationId(java.util.Optional.of(organizationId))
                 .agencyId(context.agencyId())
                 .build();

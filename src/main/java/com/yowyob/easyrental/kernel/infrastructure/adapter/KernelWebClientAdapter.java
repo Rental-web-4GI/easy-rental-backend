@@ -77,6 +77,7 @@ public class KernelWebClientAdapter implements KernelHttpPort {
                     // (tenant surchargé) : on lirait les données du compte de service à sa place.
                     boolean retryable = ex.getStatusCode().value() == 401
                             && !context.anonymous()
+                            && !context.userSession()
                             && context.bearerToken().isPresent()
                             && context.tenantId().isEmpty();
                     if (!retryable) {
@@ -139,6 +140,9 @@ public class KernelWebClientAdapter implements KernelHttpPort {
         // Kernel refuse ces endpoints publics si un Authorization est envoyé.
         if (context.anonymous()) {
             // no bearer, période.
+        } else if (context.userSession()) {
+            // Session utilisateur (propriétaire) : son jeton ou rien, jamais celui du compte de service.
+            context.bearerToken().ifPresent(headers::setBearerAuth);
         } else {
             context.bearerToken()
                     .or(appTokenProvider::currentToken)
