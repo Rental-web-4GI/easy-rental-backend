@@ -23,12 +23,16 @@ import java.util.UUID;
 public class KernelOrganizationBootstrapService {
 
     // ORGANIZATION et SETTINGS sont mandatoires côté kernel (toujours effectifs, pas
-    // souscribables). On ne souscrit que les services métier qu'easy-rental utilise :
-    // - RESOURCE   → véhicules (POST /api/resources)
-    // - COMMERCIAL → clients / tiers (tp-core)
-    // - HRM        → invitation d'employés (staff)
-    private static final List<String> DEFAULT_SERVICES = List.of(
-            "RESOURCE", "COMMERCIAL", "HRM");
+    // souscribables). On souscrit les services qu'easy-rental utilise (gratuits, vérifié sur le
+    // Kernel dev) :
+    // - RENTAL       → réservations
+    // - RESOURCE     → véhicules (POST /api/resources)
+    // - COMMERCIAL   → clients / tiers (tp-core)
+    // - HRM          → invitation d'employés (staff)
+    // - NOTIFICATION → emails / SMS
+    // - PAYMENT      → paiements
+    public static final List<String> DEFAULT_SERVICES = List.of(
+            "RENTAL", "RESOURCE", "COMMERCIAL", "HRM", "NOTIFICATION", "PAYMENT");
 
     private final KernelOrganizationAdapter kernelOrganizationAdapter;
 

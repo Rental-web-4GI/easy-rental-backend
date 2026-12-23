@@ -81,6 +81,8 @@ class AuthUseCaseImplTest {
     private com.yowyob.easyrental.kernel.infrastructure.adapter.KernelTpAdapter kernelTpAdapter;
     @Mock
     private AuditUseCase auditUseCase;
+    @Mock
+    private com.yowyob.easyrental.modules.onboarding.domain.port.in.OwnerSignupUseCase ownerSignupUseCase;
 
     @InjectMocks
     private AuthUseCaseImpl authUseCase;
@@ -248,6 +250,43 @@ class AuthUseCaseImplTest {
         StepVerifier.create(authUseCase.registerOrganization(request))
                 .expectNextMatches(org -> org.getName().equals("My Org"))
                 .verifyComplete();
+    }
+
+    @Test
+    void registerOrganization_modeKernel_delegueALInscriptionProprietaire() {
+        when(kernelProperties.isIntegrationEnabled()).thenReturn(true);
+        when(ownerSignupUseCase.signup(any())).thenReturn(Mono.just(
+                new com.yowyob.easyrental.modules.onboarding.dto.OwnerSignupResponse(
+                        "jane.doe", "jane.doe@yowyob.com", "EMAIL_VERIFICATION_REQUIRED")));
+
+        StepVerifier.create(authUseCase.registerOrganization(
+                        new OrgRegisterRequest("Jane", "Doe", "org@test.com", "Secret#2026x", "My Org")))
+                .expectErrorMatches(ex -> ex instanceof ValidationException
+                        && ex.getMessage().startsWith("EMAIL_NOT_VERIFIED")
+                        && ex.getMessage().contains("jane.doe"))
+                .verify();
+
+        org.mockito.Mockito.verify(ownerSignupUseCase).signup(org.mockito.ArgumentMatchers.argThat(
+                r -> "ORGANIZATION".equals(r.kind()) && "org@test.com".equals(r.email())));
+        org.mockito.Mockito.verify(orgRepository, org.mockito.Mockito.never()).save(any());
+    }
+
+    @Test
+    void registerFreelance_modeKernel_delegueAvecLeTypeFreelance() {
+        when(kernelProperties.isIntegrationEnabled()).thenReturn(true);
+        when(ownerSignupUseCase.signup(any())).thenReturn(Mono.just(
+                new com.yowyob.easyrental.modules.onboarding.dto.OwnerSignupResponse(
+                        "jane.doe", null, "EMAIL_VERIFICATION_REQUIRED")));
+
+        StepVerifier.create(authUseCase.registerFreelance(new com.yowyob.easyrental.modules.auth.dto
+                        .RegisterFreelanceRequest("Jane", "Doe", "fr@test.com", "+237690000000", "Douala",
+                        "Secret#2026x", null)))
+                .expectErrorMatches(ex -> ex.getMessage().startsWith("EMAIL_NOT_VERIFIED"))
+                .verify();
+
+        org.mockito.Mockito.verify(ownerSignupUseCase).signup(org.mockito.ArgumentMatchers.argThat(
+                r -> "FREELANCE".equals(r.kind()) && "fr@test.com".equals(r.email())));
+        org.mockito.Mockito.verify(orgRepository, org.mockito.Mockito.never()).save(any());
     }
 
     @Test

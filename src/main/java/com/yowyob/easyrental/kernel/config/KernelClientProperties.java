@@ -41,6 +41,13 @@ public class KernelClientProperties {
     private String serviceAccountPassword = "";
     private int connectTimeoutMs = 5000;
     private int readTimeoutMs = 30000;
+    /**
+     * Délai de réponse de {@code POST /api/auth/sign-up} : le Kernel envoie l'email de vérification
+     * avant de répondre (souvent plus de 60 s).
+     */
+    private int signUpTimeoutMs = 150000;
+    /** Portail Yowyob (lien de secours quand le Kernel refuse une création par l'API). */
+    private String portalUrl = "https://dev.yowyob.com";
     private int fileUploadTimeoutMs = 300000;
     private int fileUploadMaxBytes = 16 * 1024 * 1024;
 

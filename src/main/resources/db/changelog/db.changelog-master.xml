@@ -474,5 +474,6 @@
     <include file="db/changelog/changes/39-dedup-active-subscriptions.xml"/>
     <include file="db/changelog/changes/40-kernel-app-session.xml"/>
     <include file="db/changelog/changes/41-organization-kernel-tenant.xml"/>
+    <include file="db/changelog/changes/42-users-owner-onboarding.xml"/>
 
 </databaseChangeLog>

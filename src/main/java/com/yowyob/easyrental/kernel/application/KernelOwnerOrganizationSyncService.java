@@ -9,6 +9,7 @@ import com.yowyob.easyrental.modules.agency.domain.port.out.AgencyRepositoryPort
 import com.yowyob.easyrental.modules.auth.domain.UserEntity;
 import com.yowyob.easyrental.modules.organization.domain.OrganizationEntity;
 import com.yowyob.easyrental.modules.organization.domain.port.out.OrganizationRepositoryPort;
+import com.yowyob.easyrental.modules.subscription.domain.SubscriptionPlanEntity;
 import com.yowyob.easyrental.modules.subscription.domain.port.in.SubscriptionUseCase;
 import com.yowyob.easyrental.modules.subscription.domain.port.out.SubscriptionPlanRepositoryPort;
 import com.yowyob.easyrental.shared.exception.ValidationException;
@@ -46,6 +47,8 @@ import reactor.core.publisher.Mono;
 public class KernelOwnerOrganizationSyncService {
 
     private static final String FREE_PLAN = "FREE";
+    /** Plan par défaut d'un freelance (limites d'un particulier) ; repli sur FREE s'il manque. */
+    private static final String FREELANCE_FREE_PLAN = "FREELANCE_FREE";
     /** La connexion attend la synchro : on la borne (elle reprendra à la prochaine connexion). */
     static final Duration SYNC_TIMEOUT = Duration.ofSeconds(20);
 
@@ -88,6 +91,32 @@ public class KernelOwnerOrganizationSyncService {
                 .onErrorResume(ex -> {
                     log.warn("[kernel-owner-sync] synchronisation impossible pour le propriétaire {} : {}",
                             owner.getId(), describe(ex));
+                    return Mono.empty();
+                });
+    }
+
+    /**
+     * Synchronise une organisation que Rental vient de créer pour le propriétaire (inscription) :
+     * elle peut ne pas encore figurer dans {@code /api/organizations/my} (en attente de validation).
+     * Même traitement que {@link #syncOwnerOrganizations} pour cette seule organisation.
+     *
+     * @param kernelOrg réponse de création ({@code id}, {@code shortName}, {@code governanceStatus}…)
+     * @return l'organisation locale, ou vide si la synchronisation a échoué (WARN)
+     */
+    public Mono<OrganizationEntity> syncCreatedOrganization(
+            UserEntity owner, JsonNode kernelOrg, String accessToken, String tenantId) {
+        if (owner == null || owner.getId() == null || kernelOrg == null || accessToken == null) {
+            return Mono.empty();
+        }
+        KernelRequestContext context = KernelRequestContext.builder()
+                .bearerToken(Optional.of(accessToken))
+                .tenantId(Optional.ofNullable(tenantId))
+                .build();
+        return syncOrganization(owner, kernelOrg, tenantId, context)
+                .timeout(SYNC_TIMEOUT)
+                .onErrorResume(ex -> {
+                    log.warn("[kernel-owner-sync] organisation créée {} non synchronisée : {}",
+                            KernelResponseSupport.textOrNull(kernelOrg, "id"), describe(ex));
                     return Mono.empty();
                 });
     }
@@ -143,8 +172,7 @@ public class KernelOwnerOrganizationSyncService {
 
     private Mono<OrganizationEntity> createOrganization(
             UserEntity owner, JsonNode kernelOrg, UUID kernelOrgId, UUID tenantId) {
-        return planRepository.findByName(FREE_PLAN)
-                .switchIfEmpty(Mono.error(new ValidationException("Plan FREE not configured")))
+        return defaultPlan(owner)
                 .flatMap(freePlan -> {
                     // Mêmes valeurs par défaut que KernelLocalOrganizationLinkService.createLocalFromKernel.
                     OrganizationEntity org = OrganizationEntity.builder()
@@ -164,12 +192,30 @@ public class KernelOwnerOrganizationSyncService {
                             .build();
                     applyKernelFields(org, kernelOrg, kernelOrgId, tenantId);
                     return organizationRepository.save(Objects.requireNonNull(org))
-                            .flatMap(saved -> subscriptionUseCase.createHistoryRecord(saved.getId(), FREE_PLAN, null)
+                            .flatMap(saved -> subscriptionUseCase
+                                    .createHistoryRecord(saved.getId(), planName(freePlan), null)
                                     .thenReturn(saved));
                 })
                 .doOnNext(saved -> log.info(
                         "[kernel-owner-sync] organisation locale {} créée pour l'organisation Kernel {}",
                         saved.getId(), kernelOrgId));
+    }
+
+    /**
+     * Plan par défaut : le type déclaré à l'inscription (freelance / organisation) ne fait que
+     * choisir ce plan, ce sont ses limites qui comptent.
+     */
+    private Mono<SubscriptionPlanEntity> defaultPlan(UserEntity owner) {
+        Mono<SubscriptionPlanEntity> free = planRepository.findByName(FREE_PLAN)
+                .switchIfEmpty(Mono.error(new ValidationException("Plan FREE not configured")));
+        if (!"FREELANCE".equalsIgnoreCase(owner.getAccountType())) {
+            return free;
+        }
+        return planRepository.findByName(FREELANCE_FREE_PLAN).switchIfEmpty(Mono.defer(() -> free));
+    }
+
+    private static String planName(SubscriptionPlanEntity plan) {
+        return plan.getName() != null ? plan.getName() : FREE_PLAN;
     }
 
     /** Champs repris du Kernel (le Kernel fait foi pour ces champs). */

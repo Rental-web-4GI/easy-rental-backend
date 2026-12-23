@@ -56,6 +56,15 @@ public class UserEntity implements Persistable<UUID> {
      */
     private String accountType;
 
+    /** Numéro de téléphone vérifié par SMS auprès du Kernel (inscription propriétaire). */
+    private String phone;
+
+    /**
+     * Id du profil business actor du propriétaire dans le tenant système du Kernel
+     * ({@code businessActorId} des créations d'organisation). Différent de {@code kernelActorId}.
+     */
+    private UUID kernelBusinessActorId;
+
     // Champ technique pour indiquer à R2DBC si c'est un INSERT ou UPDATE
     @Transient
     @Builder.Default

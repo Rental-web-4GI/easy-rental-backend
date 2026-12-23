@@ -61,6 +61,12 @@ public class GlobalExceptionHandler {
                 .body(new ErrorResponse(HttpStatus.CONFLICT.value(), ex.getMessage())));
     }
 
+    @ExceptionHandler(HttpStatusException.class)
+    public Mono<ResponseEntity<ErrorResponse>> handleHttpStatus(HttpStatusException ex) {
+        return Mono.just(ResponseEntity.status(ex.getStatus())
+                .body(new ErrorResponse(ex.getStatus().value(), ex.getMessage())));
+    }
+
     @ExceptionHandler(BusinessException.class)
     public Mono<ResponseEntity<ErrorResponse>> handleBusiness(BusinessException ex) {
         return Mono.just(ResponseEntity.status(HttpStatus.BAD_REQUEST)

@@ -23,8 +23,16 @@ import java.util.concurrent.ConcurrentHashMap;
 public class KernelSessionStore {
 
     private static final Duration DEFAULT_TTL = Duration.ofMinutes(14);
+    /** Durée pendant laquelle le refresh token de l'espace système reste utilisable côté Rental. */
+    private static final Duration SYSTEM_REFRESH_RETENTION = Duration.ofHours(12);
 
     private final Map<String, SessionEntry> sessions = new ConcurrentHashMap<>();
+    /**
+     * Jeton du propriétaire sur l'espace système (tenant Rental), gardé à part : l'inscription
+     * (téléphone, profil business actor, MFA, création d'espace) l'exige même quand la session
+     * principale est un jeton d'espace.
+     */
+    private final Map<String, SystemEntry> systemSessions = new ConcurrentHashMap<>();
 
     /** Remplace le jeton d'accès en conservant le refresh token et le tenant déjà connus. */
     public void store(String email, String kernelAccessToken) {
@@ -102,11 +110,66 @@ public class KernelSessionStore {
     public void evict(String email) {
         if (email != null && !email.isBlank()) {
             sessions.remove(normalize(email));
+            systemSessions.remove(normalize(email));
         }
+    }
+
+    /**
+     * Mémorise le jeton de l'espace système du propriétaire (remplace le précédent). Un refresh
+     * token {@code null} conserve celui déjà connu.
+     */
+    public void storeSystemSession(String email, String accessToken, String refreshToken) {
+        if (email == null || email.isBlank() || accessToken == null || accessToken.isBlank()) {
+            return;
+        }
+        String key = normalize(email);
+        Instant now = Instant.now();
+        SystemEntry existing = systemSessions.get(key);
+        String refresh = refreshToken != null && !refreshToken.isBlank()
+                ? refreshToken
+                : Optional.ofNullable(existing).map(SystemEntry::refreshToken).orElse(null);
+        systemSessions.put(key, new SystemEntry(accessToken, refresh, now.plus(DEFAULT_TTL),
+                now.plus(SYSTEM_REFRESH_RETENTION)));
+    }
+
+    /** Jeton de l'espace système encore valide. */
+    public Optional<String> resolveSystemToken(String email) {
+        return systemEntry(email)
+                .filter(entry -> entry.accessExpiresAt().isAfter(Instant.now()))
+                .map(SystemEntry::accessToken);
+    }
+
+    /** Refresh token de l'espace système (conservé plus longtemps que le jeton d'accès). */
+    public Optional<String> resolveSystemRefreshToken(String email) {
+        return systemEntry(email).map(SystemEntry::refreshToken);
+    }
+
+    private Optional<SystemEntry> systemEntry(String email) {
+        if (email == null || email.isBlank()) {
+            return Optional.empty();
+        }
+        String key = normalize(email);
+        SystemEntry entry = systemSessions.get(key);
+        if (entry == null) {
+            return Optional.empty();
+        }
+        if (!entry.retainedUntil().isAfter(Instant.now())) {
+            systemSessions.remove(key);
+            return Optional.empty();
+        }
+        return Optional.of(entry);
     }
 
     private static String normalize(String email) {
         return email.trim().toLowerCase();
+    }
+
+    private record SystemEntry(String accessToken, String refreshToken, Instant accessExpiresAt,
+                               Instant retainedUntil) {
+        @Override
+        public String toString() {
+            return "SystemEntry[accessExpiresAt=" + accessExpiresAt + "]";
+        }
     }
 
     private record SessionEntry(String kernelAccessToken, String refreshToken, String tenantId, Instant expiresAt) {

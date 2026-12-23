@@ -80,3 +80,18 @@ le backend renvoie aussi `portal_url`, qui prime.
 
 - Étape 4 (SMS) et étape 7 (création d'organisation par l'API) n'ont pas encore été testées sur le
   Kernel dev. Le message de création d'espace annonce une validation par l'admin plateforme.
+
+## Ajouts et écarts côté backend (implémentation du 23/12)
+
+- `GET /api/owner-onboarding/status` renvoie aussi `phone_code_pending` et `mfa_code_pending` (booléens :
+  un code a été envoyé et le défi n'a pas expiré) pour reprendre sur la saisie du code après un rechargement.
+- `POST /api/owner-onboarding/organization` accepte un champ facultatif `password`. Le Kernel n'ouvre un
+  espace qu'avec discover-contexts (identifiant + mot de passe) : si Rental n'a pas encore de jeton
+  d'espace pour le propriétaire, la route répond **428** « Confirmez votre mot de passe Yowyob pour créer
+  votre organisation. » ; le front redemande alors le mot de passe et renvoie `{ "name", "password" }`.
+- Autres erreurs : 401 si la session Yowyob côté serveur a expiré (se reconnecter) ; 428 sur
+  `business-profile` si le téléphone n'est pas vérifié ; 409 sur `organization` si le profil professionnel
+  manque ou si l'espace demande un code MFA (se reconnecter) ; 503 si le Kernel ne répond pas ;
+  504 sur `signup` si le Kernel n'a pas répondu à temps (le compte a pu être créé : vérifier l'email).
+- `profile_missing` utilise les codes `NOM_COMMERCIAL`, `NIU`, `RCCM`, `ADRESSE`, `TELEPHONE`.
+- `organization.id` est l'id Rental de l'organisation (id Kernel tant qu'elle n'est pas synchronisée).
