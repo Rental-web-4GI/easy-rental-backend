@@ -52,6 +52,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -278,6 +280,47 @@ class RentalUseCaseImplTest {
         when(vehicleRepository.findById(vehicleId)).thenReturn(Mono.just(vehicle));
         when(pricingService.getPricing(ResourceType.VEHICLE, vehicleId)).thenReturn(Mono.just(vehiclePrice));
         when(pricingService.getPricing(ResourceType.DRIVER, driverId)).thenReturn(Mono.just(driverPrice));
+        when(agencyRepository.findById(agencyId)).thenReturn(Mono.just(agency));
+        when(agencyMapper.toDto(agency)).thenReturn(mock(AgencyResponseDTO.class));
+        when(rentalRepository.countConflictingRentals(any(), any(), any())).thenReturn(Mono.just(0L));
+        when(rentalRepository.save(any())).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
+        when(rentalPaymentUseCase.processPayment(any(), any(PaymentRequest.class)))
+                .thenAnswer(inv -> Mono.just(RentalEntity.builder().id(UUID.randomUUID()).build()));
+
+        StepVerifier.create(rentalUseCase.createAgencyRental(agencyId, request))
+                .expectNextMatches(RentalInitResponse::isAllowed)
+                .verifyComplete();
+    }
+
+    @Test
+    void agencyRentalWithoutDriverShouldBeRejectedWhenOrganizationRequiresOne() {
+        LocalDateTime start = LocalDateTime.now().plusHours(1);
+        AgencyRentalRequest request = new AgencyRentalRequest(
+                "Client Name", "690000000", null, null,
+                vehicleId, null, start, start.plusDays(1), RentalType.DAILY, null, null);
+        when(vehicleRepository.findById(vehicleId)).thenReturn(Mono.just(vehicle));
+        when(organizationRepository.findById(vehicle.getOrganizationId())).thenReturn(Mono.just(
+                OrganizationEntity.builder().id(vehicle.getOrganizationId()).isDriverBookingRequired(true).build()));
+
+        StepVerifier.create(rentalUseCase.createAgencyRental(agencyId, request))
+                .expectErrorMatches(e -> e instanceof ValidationException
+                        && e.getMessage().contains("Driver selection is required"))
+                .verify();
+
+        verify(rentalRepository, never()).save(any());
+    }
+
+    @Test
+    void agencyRentalWithoutDriverShouldBeAcceptedWhenOrganizationDoesNotRequireOne() {
+        LocalDateTime start = LocalDateTime.now().plusHours(1);
+        AgencyRentalRequest request = new AgencyRentalRequest(
+                "Client Name", "690000000", null, null,
+                vehicleId, null, start, start.plusDays(1), RentalType.DAILY, null, null);
+        PricingEntity vehiclePrice = PricingEntity.builder().pricePerDay(BigDecimal.valueOf(100)).build();
+        when(vehicleRepository.findById(vehicleId)).thenReturn(Mono.just(vehicle));
+        when(organizationRepository.findById(vehicle.getOrganizationId())).thenReturn(Mono.just(
+                OrganizationEntity.builder().id(vehicle.getOrganizationId()).isDriverBookingRequired(false).build()));
+        when(pricingService.getPricing(ResourceType.VEHICLE, vehicleId)).thenReturn(Mono.just(vehiclePrice));
         when(agencyRepository.findById(agencyId)).thenReturn(Mono.just(agency));
         when(agencyMapper.toDto(agency)).thenReturn(mock(AgencyResponseDTO.class));
         when(rentalRepository.countConflictingRentals(any(), any(), any())).thenReturn(Mono.just(0L));

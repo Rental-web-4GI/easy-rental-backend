@@ -241,6 +241,21 @@ public class RentalUseCaseImpl implements RentalUseCase {
                 })));
     }
 
+    /**
+     * Réglage de l'organisation « chauffeur obligatoire » : appliqué au comptoir comme à la
+     * réservation client ({@link #initiateRental}).
+     */
+    private Mono<Void> requireDriverIfOrganizationDemands(UUID organizationId, UUID driverId) {
+        if (driverId != null || organizationId == null) {
+            return Mono.empty();
+        }
+        return organizationRepository.findById(organizationId)
+                .filter(org -> Boolean.TRUE.equals(org.getIsDriverBookingRequired()))
+                .flatMap(org -> Mono.<Void>error(new ValidationException(
+                        "Driver selection is required for this organization.")))
+                .then();
+    }
+
     // Création directe par l'agence (Walk-in) avec les nouveaux champs
     @Transactional
     public Mono<RentalInitResponse> createAgencyRental(UUID agencyId, AgencyRentalRequest request) {
@@ -249,6 +264,8 @@ public class RentalUseCaseImpl implements RentalUseCase {
             .filter(v -> v.getAgencyId().equals(agencyId))
             .switchIfEmpty(Mono.error(new ResourceNotFoundException(
                     "Vehicle not found or does not belong to this agency")))
+            .flatMap(vehicle -> requireDriverIfOrganizationDemands(vehicle.getOrganizationId(), request.driverId())
+                    .thenReturn(vehicle))
             .flatMap(vehicle -> Mono.zip(
                 pricingService.getPricing(ResourceType.VEHICLE, request.vehicleId()),
                 request.driverId() != null
