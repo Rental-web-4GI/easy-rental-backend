@@ -118,3 +118,28 @@
 - Ajouter le service **NOTIFICATION** à l'application `prod-platform-backend` (aujourd'hui en 403).
 - Confirmer la valeur de `service` pour les orgs Rental, et la durée de vie du refresh token.
 - Redéployer rental.yowyob.com, branché sur le Kernel dev.
+
+---
+
+# Révision du 23/12 — après les tests réels sur le Kernel dev
+
+**Ce qui a changé.** Un propriétaire crée son espace, son organisation et ses agences sur `dev.yowyob.com`
+(siège créé d'office, organisation approuvée d'office). Rental ne crée plus d'organisation : il **récupère**
+celles du propriétaire. Les services ERP (HRM, CRM, RESOURCE…) s'achètent sur KSM (`ksm-dev.yowyob.com`).
+Comptes : `platform-rental` (compte de service, rôle `RENTAL_ORG_GOVERNANCE`), ClientApplication
+`easy-rental-backend-32cb9f5a` en attente de validation (PAYMENT, NOTIFICATION, RENTAL inclus).
+
+## Phase 2 bis — Connexion du propriétaire et synchronisation
+
+| # | Tâche |
+|---|---|
+| 2.0 | **Test d'abord** : la souscription `POST /api/organizations/{id}/services` passe-t-elle encore par l'API, ou exige-t-elle KSM (payant) ? Décide des phases 3-4. Compte de test `+k2`. |
+| 2.1 | Connexion : accepter le Gmail ou le nom d'utilisateur Kernel ; étape « code MFA » dans les consoles org et agence (le backend renvoie déjà `mfaRequired`). |
+| 2.2 | Après connexion : `discover-contexts` → contexte de l'espace (SHARED_SPACE) → `select-context` (MFA possible) → jeton de l'espace. |
+| 2.3 | Synchronisation : `GET /api/organizations/my` + `GET /api/organizations/{id}/agencies` → création ou mise à jour des organisations et agences locales (lien par `kernel_organization_id`, migration pour l'agence si besoin). |
+| 2.4 | Inscription organisation dans Rental : remplacée par un renvoi vers `dev.yowyob.com`. Suppression de l'attribution d'OWNER et de la création d'organisation par l'API. |
+| 2.5 | Console admin : liste et gouvernance des organisations via `platform-rental` (désormais autorisé). |
+
+**Test réel.** Connexion de `fleetmanreseau.k2` dans la console org → Rental Test K2 et ses agences apparaissent.
+
+Les phases 3 à 7 restent valables ; la phase 5 (paiements) attend la validation de la ClientApplication.
