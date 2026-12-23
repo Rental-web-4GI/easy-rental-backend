@@ -14,6 +14,10 @@ JSON en **snake_case** (convention Jackson globale du backend). Erreurs : format
 
 ## Parcours
 
+Ordre des étapes : Téléphone → Profil professionnel → **Organisation → Double authentification**.
+L'organisation est créée avant le MFA : tant que le compte ne possède pas d'organisation, l'entrée
+dans son espace Kernel ne demande pas de code (vérifié), ce qui évite un code de plus.
+
 1. **Inscription** (public) — `POST /auth/owner/signup`
    Corps : `{ "first_name", "last_name", "email", "password", "kind": "ORGANIZATION" | "FREELANCE" }`
    Réponse 201 : `{ "username": "prenom.nom", "yowyob_email": "prenom.nom@yowyob.com",
@@ -31,7 +35,7 @@ JSON en **snake_case** (convention Jackson globale du backend). Erreurs : format
    ```json
    {
      "kind": "ORGANIZATION",
-     "next_step": "PHONE" | "BUSINESS_PROFILE" | "MFA" | "ORGANIZATION" | "PENDING_APPROVAL" | "DONE",
+     "next_step": "PHONE" | "BUSINESS_PROFILE" | "ORGANIZATION" | "MFA" | "PENDING_APPROVAL" | "DONE",
      "phone_verified": false,
      "business_actor": false,
      "profile_missing": ["NIU", "RCCM", "ADRESSE"],
@@ -52,17 +56,17 @@ JSON en **snake_case** (convention Jackson globale du backend). Erreurs : format
    `{ "trade_name", "niu", "rccm", "business_address" }` (seul `trade_name` est obligatoire ; les
    autres peuvent être complétés plus tard, avant `profile_deadline`) → 200 (état).
 
-6. **Double authentification** — `POST /api/owner-onboarding/mfa/request` → 200
-   `{ "expires_in_seconds": 300 }` (code envoyé par email) ; `POST /api/owner-onboarding/mfa/confirm`
-   `{ "code" }` → 200 (état).
-
-7. **Organisation** — `POST /api/owner-onboarding/organization` `{ "name" }` → 200 :
+6. **Organisation** — `POST /api/owner-onboarding/organization` `{ "name" }` → 200 :
    `{ "result": "CREATED" | "PENDING_APPROVAL" | "PORTAL_REQUIRED", "organization": {…} | null,
    "portal_url": "https://dev.yowyob.com" }`.
    - `CREATED` : organisation et siège créés, services souscrits, synchronisée en base → console normale.
    - `PENDING_APPROVAL` : créée mais en attente de validation par l'admin plateforme → écran d'attente.
    - `PORTAL_REQUIRED` : le Kernel refuse la création par l'API → écran expliquant comment la créer sur
      le portail Yowyob (lien `portal_url`, nouvel onglet), puis revenir se connecter.
+
+7. **Double authentification** — `POST /api/owner-onboarding/mfa/request` → 200
+   `{ "expires_in_seconds": 300 }` (code envoyé par email) ; `POST /api/owner-onboarding/mfa/confirm`
+   `{ "code" }` → 200 (état).
 
 Codes d'erreur métier à afficher tels quels : code SMS ou email invalide / expiré (400), numéro déjà
 utilisé (409), trop de demandes (429 — « réessayez dans une minute »).
