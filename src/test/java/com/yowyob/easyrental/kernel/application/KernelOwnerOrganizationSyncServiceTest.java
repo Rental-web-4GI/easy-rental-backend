@@ -42,6 +42,9 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class KernelOwnerOrganizationSyncServiceTest {
 
+    private final java.util.List<Boolean> orgInserts = new java.util.ArrayList<>();
+    private final java.util.List<Boolean> agencyInserts = new java.util.ArrayList<>();
+
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String TENANT = "6f1c2a52-0d55-4a1e-9b8e-3d2c1b0a9f87";
     private static final UUID KERNEL_ORG_ID = UUID.fromString("0b6f4f3e-55a4-4c55-a1c2-6a7d1b2c3d4e");
@@ -68,8 +71,18 @@ class KernelOwnerOrganizationSyncServiceTest {
     void setUp() {
         owner = UserEntity.builder().id(UUID.randomUUID()).email("owner@gmail.com")
                 .fullname("Owner K2").role("ORGANIZATION").build();
-        lenient().when(organizationRepository.save(any())).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
-        lenient().when(agencyRepository.save(any())).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
+        // On note si chaque sauvegarde est un INSERT au moment de l'appel (le service remet ensuite
+        // l'entité à « existante » pour que les sauvegardes suivantes soient des UPDATE).
+        lenient().when(organizationRepository.save(any())).thenAnswer(inv -> {
+            OrganizationEntity e = inv.getArgument(0);
+            orgInserts.add(e.isNew());
+            return Mono.just(e);
+        });
+        lenient().when(agencyRepository.save(any())).thenAnswer(inv -> {
+            AgencyEntity e = inv.getArgument(0);
+            agencyInserts.add(e.isNew());
+            return Mono.just(e);
+        });
     }
 
     @Test
@@ -97,7 +110,7 @@ class KernelOwnerOrganizationSyncServiceTest {
         ArgumentCaptor<OrganizationEntity> orgs = ArgumentCaptor.forClass(OrganizationEntity.class);
         verify(organizationRepository, times(2)).save(orgs.capture());
         OrganizationEntity created = orgs.getAllValues().get(0);
-        assertThat(created.isNew()).isTrue();
+        assertThat(orgInserts).containsExactly(true, false);
         assertThat(created.getOwnerId()).isEqualTo(owner.getId());
         assertThat(created.getKernelOrganizationId()).isEqualTo(KERNEL_ORG_ID);
         assertThat(created.getKernelTenantId()).isEqualTo(UUID.fromString(TENANT));
@@ -117,7 +130,7 @@ class KernelOwnerOrganizationSyncServiceTest {
         assertThat(agencies.getAllValues()).allMatch(a -> created.getId().equals(a.getOrganizationId()));
         assertThat(agencies.getAllValues().get(0).getName()).isEqualTo("Siège Douala");
         assertThat(agencies.getAllValues().get(0).getCity()).isEqualTo("Douala");
-        assertThat(agencies.getAllValues().get(0).isNew()).isTrue();
+        assertThat(agencyInserts).first().isEqualTo(true);
     }
 
     @Test
@@ -154,7 +167,7 @@ class KernelOwnerOrganizationSyncServiceTest {
         assertThat(updatedHq.getName()).isEqualTo("Siège Douala");
         AgencyEntity created = agencies.getAllValues().get(1);
         assertThat(created.getKernelAgencyId()).isEqualTo(KERNEL_AGENCY_2);
-        assertThat(created.isNew()).isTrue();
+        assertThat(agencyInserts.get(1)).isTrue();
     }
 
     @Test

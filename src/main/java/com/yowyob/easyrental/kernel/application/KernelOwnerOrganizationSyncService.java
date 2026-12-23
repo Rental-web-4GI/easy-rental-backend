@@ -192,6 +192,7 @@ public class KernelOwnerOrganizationSyncService {
                             .build();
                     applyKernelFields(org, kernelOrg, kernelOrgId, tenantId);
                     return organizationRepository.save(Objects.requireNonNull(org))
+                            .doOnNext(saved -> saved.setNewRecord(false))
                             .flatMap(saved -> subscriptionUseCase
                                     .createHistoryRecord(saved.getId(), planName(freePlan), null)
                                     .thenReturn(saved));
@@ -285,7 +286,7 @@ public class KernelOwnerOrganizationSyncService {
                         .isNewRecord(true)
                         .build());
         applyKernelAgencyFields(agency, node);
-        return agencyRepository.save(agency);
+        return agencyRepository.save(agency).doOnNext(saved -> saved.setNewRecord(false));
     }
 
     static void applyKernelAgencyFields(AgencyEntity agency, JsonNode node) {

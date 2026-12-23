@@ -91,7 +91,13 @@ public class KernelUserMappingService {
                 .isNewRecord(true)
                 .build();
         applyKernelFields(user, claims, kernelUser, email);
-        return userRepository.save(Objects.requireNonNull(user));
+        // Après l'INSERT, l'entité redevient « existante » : une sauvegarde suivante du même objet doit
+        // faire un UPDATE (sinon clé primaire en double à la première connexion d'un propriétaire).
+        return userRepository.save(Objects.requireNonNull(user))
+                .map(saved -> {
+                    saved.setNewRecord(false);
+                    return saved;
+                });
     }
 
     private void applyKernelFields(
