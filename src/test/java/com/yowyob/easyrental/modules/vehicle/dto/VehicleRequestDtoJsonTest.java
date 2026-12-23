@@ -52,4 +52,27 @@ class VehicleRequestDtoJsonTest {
         assertThat(dto.yearProduction().getYear()).isEqualTo(2019);
         assertThat(dto.insuranceDetails().expiry()).isNotNull();
     }
+
+    @Test
+    void shouldReadPricesAtCreation() throws Exception {
+        String json = "{\"licence_plate\":\"LT-456-CE\",\"price_per_day\":25000,\"price_per_hour\":null}";
+
+        VehicleRequestDTO dto = mapper.readValue(json, VehicleRequestDTO.class);
+
+        assertThat(dto.pricePerDay()).isEqualByComparingTo("25000");
+        assertThat(dto.pricePerHour()).isNull();
+    }
+
+    @Test
+    void storedEquipmentWithRemovedKeysIsStillReadable() throws Exception {
+        ObjectMapper strict = new ObjectMapper()
+                .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, true);
+        String stored = "{\"air_condition\":true,\"seat_belt\":true,\"water\":false,\"child_seat\":true}";
+
+        FonctionnalitiesDTO dto = strict.readValue(stored, FonctionnalitiesDTO.class);
+
+        assertThat(dto.air_condition()).isTrue();
+        assertThat(dto.child_seat()).isTrue();
+        assertThat(dto.gps()).isFalse();
+    }
 }

@@ -18,6 +18,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -33,6 +34,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.LocalDateTime;
+import java.util.Set;
 import java.util.UUID;
 
 @RestController
@@ -41,6 +43,9 @@ import java.util.UUID;
 @Tag(name = "Vehicle Management")
 @SecurityRequirement(name = "bearerAuth")
 public class VehicleController {
+
+    /** Rôles qui voient la fiche interne (VIN, assurance) ; les clients et visiteurs reçoivent la vue publique. */
+    private static final Set<String> FLEET_AUTHORITIES = Set.of("ROLE_ORGANIZATION", "ROLE_STAFF", "ROLE_ADMIN");
 
     private final VehicleUseCase vehicleUseCase;
     private final DriverUseCase driverUseCase;
@@ -63,19 +68,19 @@ public class VehicleController {
     @Operation(summary = "Lister tous les véhicules d'une organisation")
     @GetMapping("/org/{orgId}")
     public Flux<VehicleResponseDTO> getAllByOrg(@PathVariable UUID orgId) {
-        return vehicleUseCase.getVehiclesByOrg(orgId);
+        return forViewer(vehicleUseCase.getVehiclesByOrg(orgId));
     }
 
     @Operation(summary = "Lister les véhicules d'une agence")
     @GetMapping("/agency/{agencyId}")
     public Flux<VehicleResponseDTO> getAllByAgency(@PathVariable UUID agencyId) {
-        return vehicleUseCase.getVehiclesByAgency(agencyId);
+        return forViewer(vehicleUseCase.getVehiclesByAgency(agencyId));
     }
 
     @Operation(summary = "Lister tous les véhicules disponibles sur la plateforme")
     @GetMapping("/available")
     public Flux<VehicleResponseDTO> getAvailableVehicles() {
-        return vehicleUseCase.getAvailableVehicles();
+        return forViewer(vehicleUseCase.getAvailableVehicles());
     }
 
     // Route publique pour rechercher des véhicules
@@ -85,14 +90,14 @@ public class VehicleController {
             @RequestParam(required = false) UUID agencyId,
             @RequestParam(required = false) UUID categoryId,
             @RequestParam(required = false) String keyword) {
-        return vehicleUseCase.searchAvailableVehicles(agencyId, categoryId, keyword);
+        return forViewer(vehicleUseCase.searchAvailableVehicles(agencyId, categoryId, keyword));
     }
 
     // Route publique pour lister les véhicules disponibles d'une agence
     @Operation(summary = "Lister les véhicules disponibles d'une agence (Client)")
     @GetMapping("/agency/{agencyId}/available")
     public Flux<VehicleResponseDTO> getAvailableVehiclesByAgency(@PathVariable UUID agencyId) {
-        return vehicleUseCase.getAvailableVehiclesByAgency(agencyId);
+        return forViewer(vehicleUseCase.getAvailableVehiclesByAgency(agencyId));
     }
 
     @Operation(summary = "Trouver les chauffeurs disponibles pour une agence sur une période")
@@ -110,7 +115,10 @@ public class VehicleController {
     @Operation(summary = "Obtenir les détails complets (Planning + Prix + evaluation) d'un véhicule")
     @GetMapping("/{id}/details")
     public Mono<ResponseEntity<VehicleDetailResponseDTO>> getVehicleDetails(@PathVariable UUID id) {
-        return vehicleUseCase.getVehicleDetails(id).map(ResponseEntity::ok);
+        return isFleetViewer()
+                .flatMap(fleet -> vehicleUseCase.getVehicleDetails(id)
+                        .map(details -> fleet ? details : details.toPublicView()))
+                .map(ResponseEntity::ok);
     }
 
     @Operation(summary = "Mettre à jour le prix de location du véhicule")
@@ -134,7 +142,10 @@ public class VehicleController {
     @Operation(summary = "Obtenir les détails d'un véhicule par son ID")
     @GetMapping("/{id}")
     public Mono<ResponseEntity<VehicleResponseDTO>> getById(@PathVariable UUID id) {
-        return vehicleUseCase.getVehicleById(id).map(ResponseEntity::ok);
+        return isFleetViewer()
+                .flatMap(fleet -> vehicleUseCase.getVehicleById(id)
+                        .map(vehicle -> fleet ? vehicle : vehicle.toPublicView()))
+                .map(ResponseEntity::ok);
     }
 
     @Operation(summary = "Mettre à jour les informations d'un véhicule")
@@ -176,5 +187,20 @@ public class VehicleController {
             @PathVariable UUID agencyId,
             @PathVariable UUID categoryId) {
         return vehicleUseCase.getVehiclesByAgencyAndCategory(agencyId, categoryId);
+    }
+
+    private Flux<VehicleResponseDTO> forViewer(Flux<VehicleResponseDTO> vehicles) {
+        return isFleetViewer()
+                .flatMapMany(fleet -> fleet ? vehicles : vehicles.map(VehicleResponseDTO::toPublicView));
+    }
+
+    /** Vrai pour un propriétaire, un employé ou un administrateur connecté ; faux pour un client ou un visiteur. */
+    private Mono<Boolean> isFleetViewer() {
+        return ReactiveSecurityContextHolder.getContext()
+                .flatMap(ctx -> Mono.justOrEmpty(ctx.getAuthentication()))
+                .map(auth -> auth.isAuthenticated() && auth.getAuthorities().stream()
+                        .map(GrantedAuthority::getAuthority)
+                        .anyMatch(FLEET_AUTHORITIES::contains))
+                .defaultIfEmpty(false);
     }
 }
