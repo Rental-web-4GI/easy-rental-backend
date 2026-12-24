@@ -5,7 +5,7 @@ services:
     environment:
       POSTGRES_DB: easyrental
       POSTGRES_USER: easyrental
-      POSTGRES_PASSWORD: easyrental123
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD manquant (.env)}
     ports:
       - "5433:5432"
     volumes:
@@ -78,7 +78,16 @@ services:
       - "8081:8081"
     environment:
       SPRING_PROFILES_ACTIVE: docker
-      JWT_SECRET: ${JWT_SECRET:-7KyhCtwGUvIoqcxTCabQGm3FJ/F6LfCy9nmOg3hy+WA=}
+      # Secrets : fournis par le fichier .env du serveur (jamais dans le dépôt, voir .env.example)
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD manquant (.env)}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET manquant (.env)}
+      # ---- Kernel Yowyob (dev) ----
+      KERNEL_INTEGRATION_ENABLED: ${KERNEL_INTEGRATION_ENABLED:-true}
+      KERNEL_BASE_URL: ${KERNEL_BASE_URL:-https://kernel-core-dev.yowyob.com/kernel-api}
+      KERNEL_CLIENT_ID: ${KERNEL_CLIENT_ID:-easy-rental-backend-32cb9f5a}
+      KERNEL_API_KEY: ${KERNEL_API_KEY:?KERNEL_API_KEY manquant (.env)}
+      KERNEL_SERVICE_ACCOUNT_USERNAME: ${KERNEL_SERVICE_ACCOUNT_USERNAME:?KERNEL_SERVICE_ACCOUNT_USERNAME manquant (.env)}
+      KERNEL_SERVICE_ACCOUNT_PASSWORD: ${KERNEL_SERVICE_ACCOUNT_PASSWORD:?KERNEL_SERVICE_ACCOUNT_PASSWORD manquant (.env)}
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: 6379
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
