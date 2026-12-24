@@ -75,7 +75,12 @@ final class OnboardingStatusAssembler {
                     ? kernelMfa
                     : reviewFieldFilled(in.review(), "mfaEnabled") || (hasOrganization && in.spaceSession()));
 
-        OnboardingStep next = OnboardingStepResolver.resolve(phoneVerified, businessActor, mfaEnabled,
+        // Profil créé mais incomplet selon Yowyob (NIU, RCCM, adresse…) : l'assistant revient à l'étape
+        // « Profil » au lieu de se terminer, sinon le compte serait bloqué à l'échéance.
+        List<String> missing = profileMissing(in.review());
+        boolean profileComplete = businessActor && missing.isEmpty();
+
+        OnboardingStep next = OnboardingStepResolver.resolve(phoneVerified, profileComplete, mfaEnabled,
                 hasOrganization, hasOrganization ? org.getGovernanceStatus() : null);
 
         return new OnboardingStatusResponse(
@@ -83,7 +88,7 @@ final class OnboardingStatusAssembler {
                 next.name(),
                 phoneVerified,
                 businessActor,
-                profileMissing(in.review()),
+                missing,
                 mfaEnabled,
                 hasOrganization ? summary(org) : null,
                 in.review() != null ? in.review().deadlineAt() : null,

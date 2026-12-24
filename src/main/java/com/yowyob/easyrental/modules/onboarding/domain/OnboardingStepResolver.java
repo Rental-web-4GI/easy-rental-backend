@@ -33,6 +33,11 @@ public final class OnboardingStepResolver {
             }
             return OnboardingStep.ORGANIZATION;
         }
+        // Organisation déjà créée mais profil professionnel incomplet (NIU, RCCM, adresse) : Yowyob
+        // bloquerait le compte à l'échéance, on fait compléter le profil d'abord.
+        if (!businessActor) {
+            return OnboardingStep.BUSINESS_PROFILE;
+        }
         if (!mfaEnabled) {
             return OnboardingStep.MFA;
         }

@@ -31,8 +31,9 @@ class OnboardingStepResolverTest {
     }
 
     @Test
-    void organisationCreeeSurLePortail_dispenseDuTelephoneEtDuProfil() {
-        assertThat(OnboardingStepResolver.resolve(false, false, true, true, "APPROVED"))
+    void organisationCreeeSurLePortail_dispenseDuTelephone() {
+        // Profil complet (businessActor = true) : le téléphone n'est plus redemandé une fois l'org créée.
+        assertThat(OnboardingStepResolver.resolve(false, true, true, true, "APPROVED"))
                 .isEqualTo(OnboardingStep.DONE);
     }
 
@@ -64,5 +65,11 @@ class OnboardingStepResolverTest {
         assertThat(OwnerKind.ORGANIZATION.accountType()).isEqualTo("COMPANY");
         assertThat(OwnerKind.fromAccountType(null)).isEqualTo(OwnerKind.ORGANIZATION);
         assertThat(OwnerKind.fromAccountType("FREELANCE")).isEqualTo(OwnerKind.FREELANCE);
+    }
+
+    @Test
+    void organisationExistanteMaisProfilIncomplet_retourAuProfil() {
+        assertThat(OnboardingStepResolver.resolve(true, false, true, true, "APPROVED"))
+                .isEqualTo(OnboardingStep.BUSINESS_PROFILE);
     }
 }

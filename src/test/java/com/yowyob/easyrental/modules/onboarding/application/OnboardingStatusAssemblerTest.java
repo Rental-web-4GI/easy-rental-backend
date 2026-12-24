@@ -56,7 +56,7 @@ class OnboardingStatusAssemblerTest {
     }
 
     @Test
-    void profilExistant_organisation_etChampsManquants() {
+    void profilExistantIncomplet_resteSurLeProfil_etChampsManquants() {
         ProfileReview review = new ProfileReview(List.of(
                 new ReviewField("name", "PROVIDED"),
                 new ReviewField("niu", "MISSING"),
@@ -68,7 +68,8 @@ class OnboardingStatusAssemblerTest {
 
         OnboardingStatusResponse status = assemble(owner(), null, new AccountState(true, false, "a-1", null), review);
 
-        assertThat(status.nextStep()).isEqualTo("ORGANIZATION");
+        // NIU, RCCM et adresse manquants : Yowyob bloquerait le compte, l'assistant reste sur le profil.
+        assertThat(status.nextStep()).isEqualTo("BUSINESS_PROFILE");
         assertThat(status.businessActor()).isTrue();
         assertThat(status.profileMissing()).containsExactly("NIU", "RCCM", "ADRESSE");
         assertThat(status.profileDeadline()).isEqualTo("2027-02-16T17:18:09Z");

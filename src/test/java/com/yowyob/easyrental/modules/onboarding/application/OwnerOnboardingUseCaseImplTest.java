@@ -236,7 +236,8 @@ class OwnerOnboardingUseCaseImplTest {
                 "7c9e6679-7425-40de-944b-e07fc1f90ae7", null)));
 
         OnboardingStatusResponse status = asOwner(useCase.saveBusinessProfile(
-                new BusinessProfileRequest("Rental K2", "M0123", null, " "))).block();
+                new BusinessProfileRequest("Rental K2", "M000123456789A", "RC/DLA/2020/B/1234",
+                        " Rue Njo-Njo, Douala "))).block();
 
         assertThat(status.nextStep()).isEqualTo("ORGANIZATION");
         assertThat(user.getKernelBusinessActorId()).hasToString("7c9e6679-7425-40de-944b-e07fc1f90ae7");
@@ -252,9 +253,9 @@ class OwnerOnboardingUseCaseImplTest {
                 .containsEntry("isIndividual", false)
                 .containsEntry("isActive", true)
                 .containsEntry("contactPhone", "+237690000045")
-                .containsEntry("niu", "M0123")
-                .doesNotContainKey("tradeRegistryNumber")
-                .doesNotContainKey("businessAddress");
+                .containsEntry("niu", "M000123456789A")
+                .containsEntry("tradeRegistryNumber", "RC/DLA/2020/B/1234")
+                .containsEntry("businessAddress", "Rue Njo-Njo, Douala");
         assertThat((String) payload.getValue().get("businessId")).startsWith("ER-");
         verify(kernelPort, never()).updateBusinessActor(any(), any());
     }
@@ -268,7 +269,8 @@ class OwnerOnboardingUseCaseImplTest {
         when(kernelPort.updateBusinessActor(any(), any())).thenReturn(Mono.empty());
         when(kernelPort.currentAccount(any())).thenReturn(Mono.just(new AccountState(true, false, "x", null)));
 
-        asOwner(useCase.saveBusinessProfile(new BusinessProfileRequest("Nouveau", null, "RC/DLA/2026", null)))
+        asOwner(useCase.saveBusinessProfile(new BusinessProfileRequest("Nouveau", "M000999888777B", "RC/DLA/2026",
+                "Akwa, Douala")))
                 .block();
 
         @SuppressWarnings("unchecked")
@@ -277,9 +279,9 @@ class OwnerOnboardingUseCaseImplTest {
         assertThat(payload.getValue())
                 .containsEntry("name", "Nouveau")
                 .containsEntry("businessId", "ER-OLD")
-                .containsEntry("niu", "M0123")
+                .containsEntry("niu", "M000999888777B")
                 .containsEntry("tradeRegistryNumber", "RC/DLA/2026")
-                .containsEntry("businessAddress", "Douala")
+                .containsEntry("businessAddress", "Akwa, Douala")
                 .containsEntry("contactPhone", "+237690000045")
                 .containsEntry("isIndividual", true);
         verify(kernelPort, never()).createBusinessActor(any(), any());
@@ -293,8 +295,8 @@ class OwnerOnboardingUseCaseImplTest {
         when(kernelPort.createBusinessActor(any(), any()))
                 .thenReturn(Mono.error(new KernelCallException("BUSINESS_ACTOR_CREATE", 428, null)));
 
-        StepVerifier.create(asOwner(useCase.saveBusinessProfile(new BusinessProfileRequest("Rental", null, null,
-                        null))))
+        StepVerifier.create(asOwner(useCase.saveBusinessProfile(new BusinessProfileRequest("Rental", "M000123456789A",
+                        "RC/DLA/2020/B/1234", "Rue Njo-Njo, Douala"))))
                 .expectErrorMatches(ex -> ex instanceof HttpStatusException h
                         && h.getStatus() == HttpStatus.PRECONDITION_REQUIRED && h.getMessage().contains("téléphone"))
                 .verify();
@@ -305,8 +307,8 @@ class OwnerOnboardingUseCaseImplTest {
         store.evict(EMAIL);
         store.storeSession(EMAIL, "space-token", null, SPACE_TENANT);
 
-        StepVerifier.create(asOwner(useCase.saveBusinessProfile(new BusinessProfileRequest("Rental", null, null,
-                        null))))
+        StepVerifier.create(asOwner(useCase.saveBusinessProfile(new BusinessProfileRequest("Rental", "M000123456789A",
+                        "RC/DLA/2020/B/1234", "Rue Njo-Njo, Douala"))))
                 .expectErrorMatches(ex -> ex instanceof HttpStatusException h
                         && h.getStatus() == HttpStatus.UNAUTHORIZED)
                 .verify();
@@ -423,5 +425,25 @@ class OwnerOnboardingUseCaseImplTest {
         assertThat(PhoneNumbers.mask("+237690000045")).isEqualTo("+2376******45");
         assertThat(PhoneNumbers.normalize("00237 690-00-00-45", PhoneNumbers.Kind.MOBILE_CM))
                 .contains("+237690000045");
+    }
+
+    @Test
+    void profilProfessionnel_niuRccmAdresseObligatoires() {
+        assertThat(OwnerOnboardingUseCaseImpl.businessProfileError(
+                new com.yowyob.easyrental.modules.onboarding.dto.BusinessProfileRequest(
+                        "Global Rent", "M000123456789A", "RC/DLA/2020/B/1234", "Rue Njo-Njo, Bonapriso, Douala")))
+                .isNull();
+        assertThat(OwnerOnboardingUseCaseImpl.businessProfileError(
+                new com.yowyob.easyrental.modules.onboarding.dto.BusinessProfileRequest(
+                        "Global Rent", null, "RC/DLA/2020/B/1234", "Rue Njo-Njo, Douala")))
+                .contains("obligatoires");
+        assertThat(OwnerOnboardingUseCaseImpl.businessProfileError(
+                new com.yowyob.easyrental.modules.onboarding.dto.BusinessProfileRequest(
+                        "Global Rent", "M000 1234", "RC/DLA/2020/B/1234", "Rue Njo-Njo, Douala")))
+                .contains("NIU invalide");
+        assertThat(OwnerOnboardingUseCaseImpl.businessProfileError(
+                new com.yowyob.easyrental.modules.onboarding.dto.BusinessProfileRequest(
+                        "Global Rent", "M000123456789A", "RC#1", "Rue Njo-Njo, Douala")))
+                .contains("RCCM invalide");
     }
 }

@@ -200,6 +200,10 @@ public class OwnerOnboardingUseCaseImpl implements OwnerOnboardingUseCase {
         if (tradeName == null) {
             return Mono.error(OnboardingErrors.of(HttpStatus.BAD_REQUEST, "Le nom commercial est obligatoire."));
         }
+        String invalid = businessProfileError(request);
+        if (invalid != null) {
+            return Mono.error(OnboardingErrors.of(HttpStatus.BAD_REQUEST, invalid));
+        }
         return kernelReady().then(currentOwner())
                 .flatMap(user -> requireSystem(user)
                         .flatMap(session -> kernelPort.myBusinessActor(session)
@@ -211,6 +215,32 @@ public class OwnerOnboardingUseCaseImpl implements OwnerOnboardingUseCase {
                                 409, "Ces informations (NIU ou RCCM) sont déjà utilisées par un autre compte.",
                                 400, "Profil refusé par Yowyob : vérifiez les informations saisies.")))
                         .flatMap(this::statusOf));
+    }
+
+    /**
+     * NIU, RCCM et adresse professionnelle sont exigés par Yowyob pour tout business actor : un profil
+     * incomplet reçoit un avertissement puis est bloqué à l'échéance. On les demande donc dès l'assistant.
+     *
+     * @return message pour l'utilisateur, ou {@code null} si le profil est complet
+     */
+    static String businessProfileError(BusinessProfileRequest request) {
+        String niu = trimToNull(request.niu());
+        String rccm = trimToNull(request.rccm());
+        String address = trimToNull(request.businessAddress());
+        if (niu == null || rccm == null || address == null) {
+            return "Le NIU, le RCCM et l'adresse professionnelle sont obligatoires : Yowyob bloque les comptes "
+                    + "professionnels dont le profil est incomplet.";
+        }
+        if (!niu.matches("[A-Za-z0-9]{8,20}")) {
+            return "NIU invalide : 8 à 20 lettres et chiffres, sans espace (ex. M000123456789A).";
+        }
+        if (rccm.length() > 50 || !rccm.matches("[A-Za-z0-9/ .\\-]{5,50}")) {
+            return "RCCM invalide : lettres, chiffres, « / », « - » ou « . » (ex. RC/DLA/2020/B/1234).";
+        }
+        if (address.length() < 5 || address.length() > 255) {
+            return "Adresse professionnelle invalide : entre 5 et 255 caractères (rue, quartier, ville).";
+        }
+        return null;
     }
 
     private Mono<UserEntity> createProfile(UserEntity user, Session session, BusinessProfileRequest request,
