@@ -1,5 +1,7 @@
 package com.yowyob.easyrental.config;
 
+import java.net.InetSocketAddress;
+
 import org.springframework.core.annotation.Order;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.stereotype.Component;
@@ -34,7 +36,10 @@ public class AuditContextFilter implements WebFilter {
             // X-Forwarded-For peut contenir une liste : la première IP est le client.
             ip = forwarded.split(",")[0].trim();
         } else if (request.getRemoteAddress() != null) {
-            ip = request.getRemoteAddress().getAddress().getHostAddress();
+            // Derriere Traefik (forward-headers-strategy=framework), Spring retire X-Forwarded-For
+            // et pose une adresse NON resolue : getAddress() vaut alors null.
+            InetSocketAddress remote = request.getRemoteAddress();
+            ip = remote.getAddress() != null ? remote.getAddress().getHostAddress() : remote.getHostString();
         } else {
             ip = null;
         }
