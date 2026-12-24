@@ -88,9 +88,11 @@ public class MediaUseCaseImpl implements MediaUseCase {
         return KernelContextHolder.current()
                 .flatMap(ctx -> kernelFileAdapter.upload(filePart, ctx)
                         .flatMap(result -> {
-                            // Save an internal proxy URL so the browser can display the image
-                            // without needing the kernel machine headers.
-                            String fileUrl = baseUrl + "/api/media/kernel-file/" + result.fileId();
+                            // Autorisations d'application : adresse publique du Kernel, lisible sans jeton.
+                            // Sinon : proxy interne (le navigateur n'a pas les en-têtes machine du Kernel).
+                            String fileUrl = kernelProperties.isAppGrantsEnabled() && result.url() != null
+                                    ? result.url()
+                                    : baseUrl + "/api/media/kernel-file/" + result.fileId();
                             MediaEntity media = MediaEntity.builder()
                                     .id(UUID.randomUUID())
                                     .filename(result.filename())
