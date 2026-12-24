@@ -1,0 +1,15 @@
+# Chaîne de déploiement yowyob : chaque poussée sur main construit l'image et la déploie
+# sur le serveur de développement (rental.yowyob.com). La production n'est jamais automatique.
+include:
+  - project: 'stsafack/yowyob-deploy-agent'
+    ref: main
+    file: '/ci/modele-service.yml'
+
+variables:
+  SERVICE: easy-rental-backend
+  DOSSIER_DEV: /home/gi/easy-rental-back
+  CONTENEUR: easy-rental-backend
+  # Route publique /api-rental (préfixe retiré par Traefik) ; /v3/api-docs est ouvert sans jeton.
+  SONDE_DEV: https://rental.yowyob.com/api-rental/v3/api-docs
+  SERVICE_COMPOSE: easy-rental-backend
+  PUBLICATION: "non"

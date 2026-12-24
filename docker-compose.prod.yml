@@ -1,0 +1,110 @@
+# ==============================================================
+# Easy Rental — backend, sur l'infrastructure partagée yowyob (réseau « yowyob »)
+#   - PostgreSQL « database:5432 »  -> base dédiée « easyrental »
+#   - Kafka « kafka:29092 »         -> SASL_PLAINTEXT / SCRAM-SHA-256, compte dédié « easyrental »
+#   - Elasticsearch « elasticsearch-elasticsearch-1:9200 »
+#   - kernel-core « kernel-core-kernel-layer-1:8080 », joint sans passer par Internet
+#   - Redis : conteneur privé à ce service
+# Secrets dans le .env du serveur (jamais dans ce dépôt). APP_IMAGE est écrite par le pipeline
+# (stsafack/yowyob-deploy-agent). Le front relaie /api-rental vers ce conteneur par son nom.
+# ==============================================================
+services:
+
+  easy-rental-backend:
+    image: "${APP_IMAGE:?APP_IMAGE requis (écrite par le pipeline)}"
+    container_name: easy-rental-backend
+    pull_policy: never
+    restart: unless-stopped
+    env_file: [.env]
+    environment:
+      SERVER_PORT: "8081"
+      SERVER_FORWARD_HEADERS_STRATEGY: "framework"
+      JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=75"
+
+      # PostgreSQL : priment sur application-docker.properties
+      SPRING_R2DBC_URL: "r2dbc:postgresql://database:5432/easyrental"
+      SPRING_R2DBC_USERNAME: "easyrental"
+      SPRING_R2DBC_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD requis dans .env}"
+      SPRING_LIQUIBASE_URL: "jdbc:postgresql://database:5432/easyrental"
+      SPRING_LIQUIBASE_USER: "easyrental"
+      SPRING_LIQUIBASE_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD requis dans .env}"
+
+      SPRING_DATA_REDIS_HOST: "easy-rental-redis"
+      SPRING_DATA_REDIS_PORT: "6379"
+
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: "kafka:29092"
+      SPRING_KAFKA_SECURITY_PROTOCOL: "SASL_PLAINTEXT"
+      SPRING_KAFKA_PROPERTIES_SASL_MECHANISM: "SCRAM-SHA-256"
+      SPRING_KAFKA_PROPERTIES_SASL_JAAS_CONFIG: 'org.apache.kafka.common.security.scram.ScramLoginModule required username="easyrental" password="${EASYRENTAL_KAFKA_PASSWORD:?EASYRENTAL_KAFKA_PASSWORD requis dans .env}";'
+
+      SPRING_ELASTICSEARCH_URIS: "http://elasticsearch-elasticsearch-1:9200"
+
+      JWT_SECRET: "${JWT_SECRET:?JWT_SECRET requis dans .env}"
+
+      # Noyau : application cliente propre à Rental. Identifiant et clé dans .env, sous les noms
+      # de .env.example (KERNEL_CLIENT_ID / KERNEL_API_KEY) ; aucune clé dans le dépôt.
+      KERNEL_INTEGRATION_ENABLED: "true"
+      KERNEL_BASE_URL_OVERRIDE: "http://kernel-core-kernel-layer-1:8080"
+      KERNEL_CLIENT_ID_OVERRIDE: "${KERNEL_CLIENT_ID:?KERNEL_CLIENT_ID requis dans .env}"
+      KERNEL_API_KEY_OVERRIDE: "${KERNEL_API_KEY:?KERNEL_API_KEY requis dans .env}"
+      KERNEL_TENANT_ID: "${KERNEL_TENANT_ID:-11111111-1111-1111-1111-111111111111}"
+      # Aucun compte utilisateur : chaque entreprise autorise Rental (autorisations d'application
+      # du noyau). Adresse publique du noyau : celle que le navigateur emploie pour les photos.
+      KERNEL_APP_GRANTS_ENABLED: "${KERNEL_APP_GRANTS_ENABLED:-true}"
+      KERNEL_PUBLIC_BASE_URL: "${KERNEL_PUBLIC_BASE_URL:-https://kernel-core-dev.yowyob.com/kernel-api}"
+
+      SUPPORT_CONSOLE_URL: "https://${DOMAINE:?}/admin"
+      SUPPORT_HELP_URL: "https://${DOMAINE:?}/help"
+      AGENCY_LOGIN_URL: "https://${DOMAINE:?}/agency/login"
+      APPLICATION_BASE_URL: "https://${DOMAINE:?}/api-rental"
+    volumes:
+      - easy-rental-uploads:/app/uploads
+    mem_limit: 1g
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "5"
+    labels:
+      - "traefik.enable=true"
+      # /api-rental/** -> ce backend, préfixe retiré ; le reste du domaine va au front (priorité 1).
+      - "traefik.http.routers.easy-rental-api.rule=Host(`${DOMAINE:?}`) && PathPrefix(`/api-rental`)"
+      - "traefik.http.routers.easy-rental-api.priority=100"
+      - "traefik.http.routers.easy-rental-api.entrypoints=websecure"
+      - "traefik.http.routers.easy-rental-api.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.easy-rental-api.middlewares=easy-rental-api-prefixe"
+      - "traefik.http.middlewares.easy-rental-api-prefixe.stripprefix.prefixes=/api-rental"
+      - "traefik.http.services.easy-rental-api.loadbalancer.server.port=8081"
+      - "traefik.docker.network=yowyob"
+    depends_on:
+      easy-rental-redis:
+        condition: service_healthy
+    networks:
+      - yowyob
+      - easy-rental
+
+  easy-rental-redis:
+    image: redis:8.6.2-alpine
+    pull_policy: if_not_present
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - easy-rental-redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - easy-rental
+
+volumes:
+  easy-rental-uploads:
+  easy-rental-redis-data:
+
+networks:
+  yowyob:
+    external: true
+    name: yowyob
+  easy-rental:
+    name: easy-rental-net
