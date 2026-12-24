@@ -63,6 +63,7 @@ public class OwnerOrganizationOnboardingService {
     private final OrganizationRepositoryPort organizationRepository;
     private final UserRepositoryPort userRepository;
     private final KernelClientProperties kernelProperties;
+    private final OwnerOrganizationProfileFiller profileFiller;
     private final Set<String> inProgress = ConcurrentHashMap.newKeySet();
 
     /** Crée l'organisation du propriétaire (idempotent si elle existe déjà). */
@@ -73,14 +74,22 @@ public class OwnerOrganizationOnboardingService {
                     "Le nom de l'organisation est obligatoire (2 à 100 caractères)."));
         }
         String password = request.password();
+        String city = request.city() != null && !request.city().isBlank()
+                ? request.city().trim().replaceAll("\\s+", " ")
+                : null;
+        if (city != null && city.length() > 100) {
+            return Mono.error(OnboardingErrors.of(HttpStatus.BAD_REQUEST,
+                    "Le nom de la ville est trop long (100 caractères au plus)."));
+        }
         return organizationRepository.findByOwnerId(user.getId())
                 .filter(org -> org.getKernelOrganizationId() != null)
                 .map(org -> response(OrganizationCreationResult.fromGovernance(org.getGovernanceStatus()),
                         OnboardingStatusAssembler.summary(org)))
-                .switchIfEmpty(Mono.defer(() -> guarded(user, name, password)));
+                .switchIfEmpty(Mono.defer(() -> guarded(user, name, password, city)));
     }
 
-    private Mono<OrganizationCreationResponse> guarded(UserEntity user, String name, String password) {
+    private Mono<OrganizationCreationResponse> guarded(UserEntity user, String name, String password,
+                                                       String city) {
         String key = user.getEmail().toLowerCase(Locale.ROOT);
         if (!inProgress.add(key)) {
             return Mono.error(OnboardingErrors.of(HttpStatus.CONFLICT,
@@ -88,7 +97,7 @@ public class OwnerOrganizationOnboardingService {
         }
         return businessActorId(user)
                 .flatMap(actorId -> enterSpace(user, name, password)
-                        .flatMap(space -> createInSpace(user, name, actorId, space)))
+                        .flatMap(space -> createInSpace(user, name, actorId, space, city)))
                 .doFinally(signal -> inProgress.remove(key));
     }
 
@@ -197,7 +206,7 @@ public class OwnerOrganizationOnboardingService {
     // ------------------------------------------------------------------ organisation
 
     private Mono<OrganizationCreationResponse> createInSpace(UserEntity user, String name, String actorId,
-                                                             Session space) {
+                                                             Session space, String city) {
         return kernelPort.createOrganization(space, payload(user, name, actorId))
                 .onErrorResume(KernelCallException.class, ex -> isCodeConflict(ex)
                         ? kernelPort.createOrganization(space, payload(user, name, actorId))
@@ -213,7 +222,7 @@ public class OwnerOrganizationOnboardingService {
                     return Mono.error(OnboardingErrors.map(ex, Map.of()));
                 })
                 .flatMap(created -> created.isPresent()
-                        ? afterCreation(user, name, created.get(), space)
+                        ? afterCreation(user, name, created.get(), space, city)
                         : Mono.just(response(OrganizationCreationResult.PORTAL_REQUIRED, null)));
     }
 
@@ -256,7 +265,7 @@ public class OwnerOrganizationOnboardingService {
     }
 
     private Mono<OrganizationCreationResponse> afterCreation(UserEntity user, String name, CreatedOrganization created,
-                                                             Session space) {
+                                                             Session space, String city) {
         OrganizationCreationResult result = OrganizationCreationResult.fromGovernance(created.governanceStatus());
         log.info("[owner-onboarding] organisation Kernel {} créée ({}) pour le propriétaire {}",
                 created.id(), created.governanceStatus(), user.getId());
@@ -271,6 +280,8 @@ public class OwnerOrganizationOnboardingService {
                 .onErrorResume(ex -> Mono.empty())
                 .then(syncService.syncCreatedOrganization(user, created.raw(), space.accessToken(), space.tenantId()))
                 .then(organizationRepository.findByKernelOrganizationId(kernelOrgId))
+                // NIU, RCCM, adresse (profil Yowyob) et ville du siège recopiés dans la fiche Rental.
+                .flatMap(org -> profileFiller.fill(user, org, city))
                 .map(OnboardingStatusAssembler::summary)
                 .defaultIfEmpty(fallback)
                 .map(summary -> response(result, summary));

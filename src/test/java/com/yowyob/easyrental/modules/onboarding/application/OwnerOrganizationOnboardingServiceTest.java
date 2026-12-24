@@ -70,6 +70,8 @@ class OwnerOrganizationOnboardingServiceTest {
     private OrganizationRepositoryPort organizationRepository;
     @Mock
     private UserRepositoryPort userRepository;
+    @Mock
+    private OwnerOrganizationProfileFiller profileFiller;
 
     private KernelSessionStore store;
     private OwnerOrganizationOnboardingService service;
@@ -80,7 +82,8 @@ class OwnerOrganizationOnboardingServiceTest {
         store = new KernelSessionStore();
         KernelClientProperties properties = new KernelClientProperties();
         service = new OwnerOrganizationOnboardingService(kernelPort, new OwnerKernelSessions(store, kernelPort),
-                ownerSpaceService, bootstrapService, syncService, organizationRepository, userRepository, properties);
+                ownerSpaceService, bootstrapService, syncService, organizationRepository, userRepository, properties,
+                profileFiller);
         user = UserEntity.builder().id(UUID.randomUUID()).email(EMAIL).role("ORGANIZATION").accountType("COMPANY")
                 .kernelPrincipal("jean.dupont").kernelBusinessActorId(ACTOR_ID).build();
         store.storeSession(EMAIL, "system-token", "system-refresh", null);
@@ -88,6 +91,7 @@ class OwnerOrganizationOnboardingServiceTest {
         lenient().when(bootstrapService.subscribeDefaultServices(any(), any())).thenReturn(Mono.empty());
         lenient().when(syncService.syncCreatedOrganization(any(), any(), anyString(), any())).thenReturn(Mono.empty());
         lenient().when(userRepository.save(any())).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
+        lenient().when(profileFiller.fill(any(), any(), any())).thenAnswer(inv -> Mono.just(inv.getArgument(1)));
     }
 
     private static SpaceLogin authenticated() {
