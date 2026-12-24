@@ -24,10 +24,10 @@ services:
       # PostgreSQL : priment sur application-docker.properties
       SPRING_R2DBC_URL: "r2dbc:postgresql://database:5432/easyrental"
       SPRING_R2DBC_USERNAME: "easyrental"
-      SPRING_R2DBC_PASSWORD: "${EASYRENTAL_DB_PASSWORD:?EASYRENTAL_DB_PASSWORD requis dans .env}"
+      SPRING_R2DBC_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD requis dans .env}"
       SPRING_LIQUIBASE_URL: "jdbc:postgresql://database:5432/easyrental"
       SPRING_LIQUIBASE_USER: "easyrental"
-      SPRING_LIQUIBASE_PASSWORD: "${EASYRENTAL_DB_PASSWORD:?EASYRENTAL_DB_PASSWORD requis dans .env}"
+      SPRING_LIQUIBASE_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD requis dans .env}"
 
       SPRING_DATA_REDIS_HOST: "easy-rental-redis"
       SPRING_DATA_REDIS_PORT: "6379"
@@ -39,14 +39,14 @@ services:
 
       SPRING_ELASTICSEARCH_URIS: "http://elasticsearch-elasticsearch-1:9200"
 
-      JWT_SECRET: "${EASYRENTAL_JWT_SECRET:?EASYRENTAL_JWT_SECRET requis dans .env}"
+      JWT_SECRET: "${JWT_SECRET:?JWT_SECRET requis dans .env}"
 
-      # Noyau : application cliente propre à Rental. Identifiant et clé dans .env
-      # (KERNEL_CLIENT_ID_OVERRIDE / KERNEL_API_KEY_OVERRIDE) ; aucune clé dans le dépôt.
+      # Noyau : application cliente propre à Rental. Identifiant et clé dans .env, sous les noms
+      # de .env.example (KERNEL_CLIENT_ID / KERNEL_API_KEY) ; aucune clé dans le dépôt.
       KERNEL_INTEGRATION_ENABLED: "true"
       KERNEL_BASE_URL_OVERRIDE: "http://kernel-core-kernel-layer-1:8080"
-      KERNEL_CLIENT_ID_OVERRIDE: "${KERNEL_CLIENT_ID_OVERRIDE:?KERNEL_CLIENT_ID_OVERRIDE requis dans .env}"
-      KERNEL_API_KEY_OVERRIDE: "${KERNEL_API_KEY_OVERRIDE:?KERNEL_API_KEY_OVERRIDE requis dans .env}"
+      KERNEL_CLIENT_ID_OVERRIDE: "${KERNEL_CLIENT_ID:?KERNEL_CLIENT_ID requis dans .env}"
+      KERNEL_API_KEY_OVERRIDE: "${KERNEL_API_KEY:?KERNEL_API_KEY requis dans .env}"
       KERNEL_TENANT_ID: "${KERNEL_TENANT_ID:-11111111-1111-1111-1111-111111111111}"
       # Jeton applicatif : compte de service Rental (compte machine), JAMAIS platform-admin.
       # Vide = fonctions qui en dépendent coupées.
