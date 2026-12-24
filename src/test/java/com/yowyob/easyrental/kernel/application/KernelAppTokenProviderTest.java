@@ -356,6 +356,44 @@ class KernelAppTokenProviderTest {
         assertThat(provider.getState().status()).isEqualTo(Status.DISABLED);
     }
 
+    @Test
+    void modeAutorisationsApplication_neSeConnecteJamais_niDiscoverNiMfa() {
+        properties.setAppGrantsEnabled(true);
+        givenDiscoverThenMfa();
+
+        provider.bootstrap();
+        provider.initialize().block();
+        provider.scheduledTick().block();
+        StepVerifier.create(provider.freshToken()).expectNext(Optional.empty()).verifyComplete();
+        StepVerifier.create(provider.requestMfa())
+                .expectErrorSatisfies(ex -> assertThat(ex.getMessage()).startsWith("KERNEL_APP_GRANTS"))
+                .verify();
+        StepVerifier.create(provider.confirmMfa("123456"))
+                .expectErrorSatisfies(ex -> assertThat(ex.getMessage()).startsWith("KERNEL_APP_GRANTS"))
+                .verify();
+
+        assertThat(kernel.totalCalls()).isZero();
+        assertThat(provider.currentToken()).isEmpty();
+        assertThat(provider.getState().status()).isEqualTo(Status.DISABLED);
+    }
+
+    @Test
+    void modeAutorisationsApplication_jetonDejaEnCache_nestPlusRenvoye() {
+        repository.store(persistedSession("refresh-old", clock.instant().plus(Duration.ofDays(3))));
+        kernel.on(REFRESH, 200, refreshBody("access-new", "refresh-new"));
+        provider.initialize().block();
+        assertThat(provider.currentToken()).contains("access-new");
+        int callsBefore = kernel.totalCalls();
+
+        properties.setAppGrantsEnabled(true);
+
+        assertThat(provider.currentToken()).isEmpty();
+        StepVerifier.create(provider.freshToken()).expectNext(Optional.empty()).verifyComplete();
+        clock.advance(Duration.ofHours(1));
+        provider.scheduledTick().block();
+        assertThat(kernel.totalCalls()).isEqualTo(callsBefore);
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private void givenDiscoverThenMfa() {
