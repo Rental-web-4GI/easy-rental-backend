@@ -38,6 +38,9 @@ import reactor.core.publisher.Mono;
 public class OwnerSignupUseCaseImpl implements OwnerSignupUseCase {
 
     static final String EMAIL_VERIFICATION_REQUIRED = "EMAIL_VERIFICATION_REQUIRED";
+    /** Essais supplémentaires avec un identifiant suffixé quand le Kernel répond 409. */
+    static final int MAX_USERNAME_RETRIES = 2;
+    private static final int MAX_USERNAME_LENGTH = 32;
     private static final Pattern EMAIL = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
     private static final String PASSWORD_RULE = "Le mot de passe doit contenir au moins 10 caractères, "
             + "dont une majuscule, une minuscule, un chiffre et un symbole.";
@@ -85,13 +88,40 @@ public class OwnerSignupUseCaseImpl implements OwnerSignupUseCase {
 
     private Mono<OwnerSignupResponse> signUpOnKernel(UserEntity pending, String email, String firstName,
                                                      String lastName, OwnerKind kind, String password) {
-        String suggested = KernelUsernameGenerator.sanitize(firstName + "." + lastName);
-        SignUpCommand command = new SignUpCommand(firstName, lastName, suggested, email, password);
+        String base = KernelUsernameGenerator.sanitize(firstName + "." + lastName);
+        return attemptSignUp(pending, email, firstName, lastName, kind, password, base, base, 0);
+    }
+
+    /**
+     * Le Kernel répond 409 aussi bien pour un email que pour un identifiant déjà pris (deux personnes
+     * nommées « Jean Dupont », ou un même nom réutilisé pour un second compte de test). Sur 409, on
+     * réessaie avec un identifiant suffixé ; si un identifiant neuf est encore refusé, c'est l'email.
+     */
+    private Mono<OwnerSignupResponse> attemptSignUp(UserEntity pending, String email, String firstName,
+                                                    String lastName, OwnerKind kind, String password,
+                                                    String base, String username, int retry) {
+        SignUpCommand command = new SignUpCommand(firstName, lastName, username, email, password);
         return kernelPort.signUp(command)
-                .flatMap(result -> saveLocalOwner(pending, email, firstName, lastName, kind, result, suggested)
-                        .thenReturn(toResponse(result, suggested)))
-                .onErrorResume(KernelCallException.class,
-                        ex -> onSignUpFailure(ex, pending, email, firstName, lastName, kind, suggested));
+                .flatMap(result -> saveLocalOwner(pending, email, firstName, lastName, kind, result, username)
+                        .thenReturn(toResponse(result, username)))
+                .onErrorResume(KernelCallException.class, ex -> {
+                    if (ex.httpStatus() == 409 && retry < MAX_USERNAME_RETRIES) {
+                        String next = withSuffix(base);
+                        log.info("[owner-signup] identifiant refusé (409), nouvel essai avec un suffixe");
+                        return attemptSignUp(pending, email, firstName, lastName, kind, password, base, next,
+                                retry + 1);
+                    }
+                    return onSignUpFailure(ex, pending, email, firstName, lastName, kind, username);
+                });
+    }
+
+    /** {@code passo.bryan} → {@code passo.bryan482} (3 chiffres, longueur maximale Kernel respectée). */
+    static String withSuffix(String base) {
+        String suffix = String.valueOf(java.util.concurrent.ThreadLocalRandom.current().nextInt(100, 1000));
+        String head = base.length() > MAX_USERNAME_LENGTH - suffix.length()
+                ? base.substring(0, MAX_USERNAME_LENGTH - suffix.length())
+                : base;
+        return head + suffix;
     }
 
     /**

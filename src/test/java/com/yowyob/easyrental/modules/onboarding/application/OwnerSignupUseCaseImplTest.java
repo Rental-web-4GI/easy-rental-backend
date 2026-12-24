@@ -166,6 +166,30 @@ class OwnerSignupUseCaseImplTest {
                 .expectErrorMatches(ex -> ex instanceof HttpStatusException h && h.getStatus() == HttpStatus.CONFLICT)
                 .verify();
         verify(userRepository, never()).save(any());
+        // Identifiant de base puis deux identifiants suffixés : tous refusés → c'est l'email.
+        verify(kernelPort, org.mockito.Mockito.times(1 + OwnerSignupUseCaseImpl.MAX_USERNAME_RETRIES)).signUp(any());
+    }
+
+    @Test
+    void identifiantDejaPris_nouvelEssaiAvecSuffixe() {
+        when(userRepository.findByEmail("p@gmail.com")).thenReturn(Mono.empty());
+        when(kernelPort.signUp(any()))
+                .thenReturn(Mono.error(new KernelCallException("SIGN_UP", 409, "CONFLICT")))
+                .thenAnswer(inv -> Mono.just(new SignUpResult(null, "p@gmail.com", null, null,
+                        java.util.UUID.randomUUID().toString())));
+
+        StepVerifier.create(useCase.signup(new OwnerSignupRequest("Passo", "Bryan", "p@gmail.com", PASSWORD, null)))
+                .assertNext(r -> assertThat(r.username()).matches("passo\\.bryan\\d{3}"))
+                .verifyComplete();
+        ArgumentCaptor<UserEntity> saved = ArgumentCaptor.forClass(UserEntity.class);
+        verify(userRepository).save(saved.capture());
+        assertThat(saved.getValue().getKernelPrincipal()).matches("passo\\.bryan\\d{3}");
+    }
+
+    @Test
+    void suffixe_respecteLaLongueurMaximale() {
+        String base = "a".repeat(32);
+        assertThat(OwnerSignupUseCaseImpl.withSuffix(base)).hasSize(32).matches("a{29}\\d{3}");
     }
 
     @Test
