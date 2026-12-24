@@ -3,10 +3,7 @@ package com.yowyob.easyrental.modules.organization.application;
 import com.yowyob.easyrental.modules.agency.domain.port.out.AgencyRepositoryPort;
 import com.yowyob.easyrental.modules.audit.domain.port.in.AuditUseCase;
 import com.yowyob.easyrental.kernel.config.KernelClientProperties;
-import com.yowyob.easyrental.kernel.application.KernelBusinessActorProvisioningService;
 import com.yowyob.easyrental.kernel.application.KernelLocalOrganizationLinkService;
-import com.yowyob.easyrental.kernel.application.KernelOrganizationBootstrapService;
-import com.yowyob.easyrental.kernel.application.KernelOwnerAssignmentService;
 import com.yowyob.easyrental.kernel.infrastructure.adapter.KernelOrganizationAdapter;
 import com.yowyob.easyrental.modules.auth.domain.port.out.UserRepositoryPort;
 import com.yowyob.easyrental.modules.media.domain.port.in.MediaUseCase;
@@ -41,10 +38,7 @@ class OrganizationUseCaseImplUpgradeTest {
     @Mock private SubscriptionUseCase subscriptionUseCase;
     @Mock private KernelClientProperties kernelProperties;
     @Mock private KernelOrganizationAdapter kernelOrganizationAdapter;
-    @Mock private KernelOrganizationBootstrapService kernelOrganizationBootstrapService;
     @Mock private KernelLocalOrganizationLinkService kernelLocalOrganizationLinkService;
-    @Mock private KernelOwnerAssignmentService kernelOwnerAssignmentService;
-    @Mock private KernelBusinessActorProvisioningService kernelBusinessActorProvisioningService;
     @Mock private AgencyRepositoryPort agencyRepositoryPort;
     @Mock private AuditUseCase auditUseCase;
 
@@ -62,10 +56,7 @@ class OrganizationUseCaseImplUpgradeTest {
                 subscriptionUseCase,
                 kernelProperties,
                 kernelOrganizationAdapter,
-                kernelOrganizationBootstrapService,
                 kernelLocalOrganizationLinkService,
-                kernelOwnerAssignmentService,
-                kernelBusinessActorProvisioningService,
                 agencyRepositoryPort,
                 auditUseCase);
         org.mockito.Mockito.lenient().when(auditUseCase.record(any(), any(), any(), any(), any(), any(), any()))

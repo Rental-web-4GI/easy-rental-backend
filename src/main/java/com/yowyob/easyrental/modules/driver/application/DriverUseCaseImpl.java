@@ -19,6 +19,7 @@ import com.yowyob.easyrental.modules.review.domain.port.in.ReviewUseCase;
 import com.yowyob.easyrental.shared.enums.ResourceType;
 import com.yowyob.easyrental.shared.events.AuditEvent;
 import com.yowyob.easyrental.modules.driver.domain.port.in.DriverUseCase;
+import com.yowyob.easyrental.shared.utils.PhoneNumbers;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.codec.multipart.FilePart;
@@ -30,6 +31,7 @@ import reactor.core.publisher.Mono;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -47,6 +49,9 @@ public class DriverUseCaseImpl implements DriverUseCase {
     private final PricingUseCase pricingService;
     private final ReviewUseCase reviewService;
 
+    /** Libellé du champ dans les messages d'erreur de téléphone. */
+    private static final String DRIVER_PHONE_LABEL = "Téléphone du chauffeur";
+
     public Mono<DriverResponseDTO> createDriver(
             UUID orgId,
             UUID agencyId,
@@ -55,9 +60,12 @@ public class DriverUseCaseImpl implements DriverUseCase {
             FilePart profilFile, FilePart cniFile, FilePart licenseFile,
             BigDecimal pricePerHour, BigDecimal pricePerDay, BigDecimal pricePerMonth) {
 
-        return organizationService.validateQuota(orgId, "DRIVER")
-            .flatMap(hasQuota -> {
-                if (!hasQuota) {
+        // Téléphone chauffeur : camerounais ou étranger, en E.164 ; vérifié avant tout envoi de fichier.
+        return Mono.fromCallable(() -> PhoneNumbers.require(tel, PhoneNumbers.Kind.ANY, DRIVER_PHONE_LABEL))
+            .flatMap(normalizedTel -> organizationService.validateQuota(orgId, "DRIVER")
+                .map(hasQuota -> new QuotaAndTel(hasQuota, normalizedTel)))
+            .flatMap(check -> {
+                if (!check.hasQuota()) {
                     return Mono.error(new RuntimeException("Quota de chauffeurs atteint pour votre plan."));
                 }
 
@@ -68,7 +76,7 @@ public class DriverUseCaseImpl implements DriverUseCase {
                             agencyId,
                             firstname,
                             lastname,
-                            tel,
+                            check.tel(),
                             age,
                             gender,
                             cniNumber,
@@ -150,6 +158,9 @@ public class DriverUseCaseImpl implements DriverUseCase {
     }
 
     private record DriverDocumentUrls(String profilUrl, String cniUrl, String licenseUrl) {}
+
+    /** Résultat du contrôle de quota, avec le téléphone déjà normalisé. */
+    private record QuotaAndTel(boolean hasQuota, String tel) {}
 
     public Flux<DriverResponseDTO> getDriversByOrg(UUID orgId) {
         return driverRepository.findAllByOrganizationId(orgId)
@@ -288,7 +299,10 @@ public class DriverUseCaseImpl implements DriverUseCase {
             FilePart profilFile, FilePart cniFile, FilePart licenseFile) {
         return driverRepository.findById(Objects.requireNonNull(id))
                 .switchIfEmpty(Mono.error(new RuntimeException("Chauffeur introuvable")))
-                .flatMap(driver -> updateDocsIfPresent(profilFile, cniFile, licenseFile)
+                // Revalidé seulement s'il change : une ancienne valeur en base ne bloque pas la fiche.
+                .flatMap(driver -> Mono.fromCallable(() -> Optional.ofNullable(PhoneNumbers.normalizeUpdate(
+                                tel, driver.getTel(), PhoneNumbers.Kind.ANY, DRIVER_PHONE_LABEL)))
+                        .flatMap(newTel -> updateDocsIfPresent(profilFile, cniFile, licenseFile)
                         .flatMap(urls -> {
                             if (firstname != null && !firstname.isBlank()) {
                                 driver.setFirstname(firstname);
@@ -296,9 +310,7 @@ public class DriverUseCaseImpl implements DriverUseCase {
                             if (lastname != null && !lastname.isBlank()) {
                                 driver.setLastname(lastname);
                             }
-                            if (tel != null && !tel.isBlank()) {
-                                driver.setTel(tel);
-                            }
+                            newTel.ifPresent(driver::setTel);
                             if (age != null) {
                                 driver.setAge(age);
                             }
@@ -328,7 +340,7 @@ public class DriverUseCaseImpl implements DriverUseCase {
                             }
                             driver.setUpdatedAt(LocalDateTime.now());
                             return driverRepository.save(driver);
-                        }))
+                        })))
                 .doOnSuccess(d -> eventPublisher.publishEvent(new AuditEvent("UPDATE_DRIVER", "DRIVER",
                         "Chauffeur mis à jour : " + d.getFirstname() + " " + d.getLastname())))
                 .flatMap(this::enrichDriver);

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.20.xsd">
+
+    <!--
+      Session Kernel des propriétaires (une ligne par email) : seul le refresh token est gardé,
+      CHIFFRÉ (AES-256-GCM, KernelTokenCipher), avec le tenant de l'espace. Le jeton d'accès n'est
+      pas persisté : il est renouvelé à la demande. Un redémarrage du backend ne demande donc pas de
+      nouveau code MFA tant que le refresh token reste valide (14 jours, repoussés à chaque refresh).
+    -->
+    <changeSet id="44-kernel-owner-session" author="kernel-dev">
+        <sql>
+            CREATE TABLE IF NOT EXISTS kernel_owner_session (
+                email VARCHAR(255) PRIMARY KEY,
+                refresh_token_enc TEXT NOT NULL,
+                tenant_id VARCHAR(128),
+                refresh_expires_at TIMESTAMPTZ NOT NULL,
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            );
+        </sql>
+    </changeSet>
+
+</databaseChangeLog>

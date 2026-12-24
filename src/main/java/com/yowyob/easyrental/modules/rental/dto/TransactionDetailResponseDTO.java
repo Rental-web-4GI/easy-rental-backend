@@ -18,4 +18,11 @@ public record TransactionDetailResponseDTO(
     PaymentMethod method,   // Null pour les abonnements
     RentalDetailResponseDTO rentalDetails, // Rempli si c'est un paiement de location
     SubscriptionPlanEntity planDetails     // Rempli si c'est un paiement d'abonnement
-) {}
+) {
+
+    /** Vue destinée au client : détail de location sans données internes (voir RentalDetailResponseDTO). */
+    public TransactionDetailResponseDTO toClientView() {
+        return new TransactionDetailResponseDTO(id, type, amount, description, date, reference, status, method,
+            rentalDetails != null ? rentalDetails.toClientView() : null, planDetails);
+    }
+}

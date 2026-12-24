@@ -48,10 +48,10 @@ services:
       KERNEL_CLIENT_ID_OVERRIDE: "${KERNEL_CLIENT_ID:?KERNEL_CLIENT_ID requis dans .env}"
       KERNEL_API_KEY_OVERRIDE: "${KERNEL_API_KEY:?KERNEL_API_KEY requis dans .env}"
       KERNEL_TENANT_ID: "${KERNEL_TENANT_ID:-11111111-1111-1111-1111-111111111111}"
-      # Jeton applicatif : compte de service Rental (compte machine), JAMAIS platform-admin.
-      # Vide = fonctions qui en dépendent coupées.
-      KERNEL_SERVICE_ACCOUNT_USERNAME: "${KERNEL_SERVICE_ACCOUNT_USERNAME:-}"
-      KERNEL_SERVICE_ACCOUNT_PASSWORD: "${KERNEL_SERVICE_ACCOUNT_PASSWORD:-}"
+      # Aucun compte utilisateur : chaque entreprise autorise Rental (autorisations d'application
+      # du noyau). Adresse publique du noyau : celle que le navigateur emploie pour les photos.
+      KERNEL_APP_GRANTS_ENABLED: "${KERNEL_APP_GRANTS_ENABLED:-true}"
+      KERNEL_PUBLIC_BASE_URL: "${KERNEL_PUBLIC_BASE_URL:-https://kernel-core-dev.yowyob.com/kernel-api}"
 
       SUPPORT_CONSOLE_URL: "https://${DOMAINE:?}/admin"
       SUPPORT_HELP_URL: "https://${DOMAINE:?}/help"

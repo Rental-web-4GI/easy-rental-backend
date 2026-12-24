@@ -4,6 +4,7 @@ import java.time.LocalDateTime;
 import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.annotation.Transient;
 import org.springframework.data.domain.Persistable;
@@ -27,6 +28,8 @@ public class UserEntity implements Persistable<UUID> {
     private String lastname;
     private String fullname;
     private String email;
+    /** Hash du mot de passe : jamais renvoyé dans une réponse JSON. */
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     private String password;
     private String role;
 
@@ -55,6 +58,15 @@ public class UserEntity implements Persistable<UUID> {
      * Reste null pour les signups classiques (COMPANY par défaut).
      */
     private String accountType;
+
+    /** Numéro de téléphone vérifié par SMS auprès du Kernel (inscription propriétaire). */
+    private String phone;
+
+    /**
+     * Id du profil business actor du propriétaire dans le tenant système du Kernel
+     * ({@code businessActorId} des créations d'organisation). Différent de {@code kernelActorId}.
+     */
+    private UUID kernelBusinessActorId;
 
     // Champ technique pour indiquer à R2DBC si c'est un INSERT ou UPDATE
     @Transient

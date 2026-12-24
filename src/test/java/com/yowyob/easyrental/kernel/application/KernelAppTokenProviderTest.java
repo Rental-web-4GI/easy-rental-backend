@@ -68,8 +68,8 @@ class KernelAppTokenProviderTest {
         properties.setClientId("client-test");
         properties.setApiKey("api-key-test");
         properties.setTenantId("tenant-test");
-        properties.setAdminUsername("platform-admin");
-        properties.setAdminPassword("secret-test");
+        properties.setServiceAccountUsername("rental-service");
+        properties.setServiceAccountPassword("secret-test");
         WebClient webClient = WebClient.builder()
                 .baseUrl("http://kernel.test")
                 .exchangeFunction(kernel::exchange)
@@ -172,7 +172,7 @@ class KernelAppTokenProviderTest {
         assertThat(confirmBody.path("code").asText()).isEqualTo("123456");
         assertThat(provider.currentToken()).contains("access-mfa");
         KernelAppSessionEntity saved = repository.saved();
-        assertThat(saved.getId()).isEqualTo(KernelAppSessionEntity.PLATFORM_ADMIN_ID);
+        assertThat(saved.getId()).isEqualTo(KernelAppSessionEntity.SESSION_ID);
         assertThat(saved.getRefreshToken()).isEqualTo("refresh-mfa");
         assertThat(saved.getAccessToken()).isEqualTo("access-mfa");
         assertThat(saved.getContextId()).isEqualTo("ctx-platform");
@@ -356,6 +356,44 @@ class KernelAppTokenProviderTest {
         assertThat(provider.getState().status()).isEqualTo(Status.DISABLED);
     }
 
+    @Test
+    void modeAutorisationsApplication_neSeConnecteJamais_niDiscoverNiMfa() {
+        properties.setAppGrantsEnabled(true);
+        givenDiscoverThenMfa();
+
+        provider.bootstrap();
+        provider.initialize().block();
+        provider.scheduledTick().block();
+        StepVerifier.create(provider.freshToken()).expectNext(Optional.empty()).verifyComplete();
+        StepVerifier.create(provider.requestMfa())
+                .expectErrorSatisfies(ex -> assertThat(ex.getMessage()).startsWith("KERNEL_APP_GRANTS"))
+                .verify();
+        StepVerifier.create(provider.confirmMfa("123456"))
+                .expectErrorSatisfies(ex -> assertThat(ex.getMessage()).startsWith("KERNEL_APP_GRANTS"))
+                .verify();
+
+        assertThat(kernel.totalCalls()).isZero();
+        assertThat(provider.currentToken()).isEmpty();
+        assertThat(provider.getState().status()).isEqualTo(Status.DISABLED);
+    }
+
+    @Test
+    void modeAutorisationsApplication_jetonDejaEnCache_nestPlusRenvoye() {
+        repository.store(persistedSession("refresh-old", clock.instant().plus(Duration.ofDays(3))));
+        kernel.on(REFRESH, 200, refreshBody("access-new", "refresh-new"));
+        provider.initialize().block();
+        assertThat(provider.currentToken()).contains("access-new");
+        int callsBefore = kernel.totalCalls();
+
+        properties.setAppGrantsEnabled(true);
+
+        assertThat(provider.currentToken()).isEmpty();
+        StepVerifier.create(provider.freshToken()).expectNext(Optional.empty()).verifyComplete();
+        clock.advance(Duration.ofHours(1));
+        provider.scheduledTick().block();
+        assertThat(kernel.totalCalls()).isEqualTo(callsBefore);
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private void givenDiscoverThenMfa() {
@@ -391,7 +429,7 @@ class KernelAppTokenProviderTest {
 
     private KernelAppSessionEntity persistedSession(String refreshToken, Instant refreshExpiresAt) {
         return KernelAppSessionEntity.builder()
-                .id(KernelAppSessionEntity.PLATFORM_ADMIN_ID)
+                .id(KernelAppSessionEntity.SESSION_ID)
                 .refreshToken(refreshToken)
                 .refreshExpiresAt(refreshExpiresAt)
                 .accessToken("access-old")

@@ -52,7 +52,13 @@ public class RentalController {
     @Operation(summary = "Get full rental or reservation details")
     @GetMapping("/{id}/details")
     public Mono<ResponseEntity<RentalDetailResponseDTO>> getRentalDetails(@PathVariable UUID id) {
-        return rentalUseCase.getRentalDetails(id).map(ResponseEntity::ok);
+        return forCaller(rentalUseCase.getRentalDetails(id)).map(ResponseEntity::ok);
+    }
+
+    /** Vue client (sans VIN, assurance ni pièces du chauffeur) sauf pour l'agence, l'organisation et l'admin. */
+    private static Mono<RentalDetailResponseDTO> forCaller(Mono<RentalDetailResponseDTO> details) {
+        return RentalViewPolicy.callerSeesFleetData()
+                .flatMap(fleet -> details.map(d -> fleet ? d : d.toClientView()));
     }
 
     @Operation(summary = "Initiate a rental (quote and validation)")
@@ -127,7 +133,7 @@ public class RentalController {
     @PostMapping("/{id}/signal-end")
     @PreAuthorize("hasRole('ADMIN') or hasRole('CLIENT') or hasRole('ORGANIZATION') or hasRole('STAFF')")
     public Mono<ResponseEntity<RentalDetailResponseDTO>> signalEndR2(@PathVariable UUID id) {
-        return rentalUseCase.signalEnd(id).map(ResponseEntity::ok);
+        return forCaller(rentalUseCase.signalEnd(id)).map(ResponseEntity::ok);
     }
 
     @Operation(summary = "Check-out (vehicle drop-off) with CHECK_OUT inspection + end odometer")

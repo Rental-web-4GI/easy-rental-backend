@@ -19,6 +19,11 @@ public interface UserRepository extends R2dbcRepository<UserEntity, UUID> {
     @Query("UPDATE users SET organization_id = null, agency_id = null, poste_id = null")
     Mono<Void> clearUserReferences();
 
+    /** Téléphone enregistré seulement s'il est vide (première réservation du client). */
+    @Modifying
+    @Query("UPDATE users SET phone = :phone WHERE id = :id AND (phone IS NULL OR TRIM(phone) = '')")
+    Mono<Integer> setPhoneIfMissing(UUID id, String phone);
+
     Mono<Long> countByRole(String role);
 
     Mono<Long> countByAccountType(String accountType);

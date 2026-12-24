@@ -85,6 +85,13 @@ public class AgencyEntity implements Persistable<UUID> {
 
     private UUID kernelAgencyId;
 
+    /**
+     * Modification locale pas encore poussée au Kernel : les synchronisations Kernel → Rental ne
+     * l'écrasent pas et retentent l'envoi (voir {@code KernelAgencyPushService}).
+     */
+    @Builder.Default
+    private Boolean kernelSyncPending = false;
+
     @Transient
     @Builder.Default
     @JsonIgnore

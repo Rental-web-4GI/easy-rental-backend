@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.20.xsd">
+
+    <!--
+      Tenant Kernel de l'espace Yowyob du propriétaire (contexte SHARED_SPACE) auquel appartient
+      l'organisation. Renseigné par la synchronisation à la connexion du propriétaire ; les appels
+      Kernel concernant cette organisation doivent porter X-Tenant-Id = ce tenant.
+    -->
+    <changeSet id="41-organization-kernel-tenant" author="kernel-dev">
+        <sql>
+            ALTER TABLE organizations ADD COLUMN IF NOT EXISTS kernel_tenant_id UUID;
+        </sql>
+    </changeSet>
+
+</databaseChangeLog>

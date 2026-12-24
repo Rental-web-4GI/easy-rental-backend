@@ -11,6 +11,7 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
+import java.util.List;
 import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -35,6 +36,9 @@ class KernelOrganizationBootstrapServiceTest {
         StepVerifier.create(bootstrapService.subscribeDefaultServices(orgId, ctx))
                 .verifyComplete();
 
-        verify(kernelOrganizationAdapter, times(5)).subscribeService(eq(orgId), any(), eq(ctx));
+        verify(kernelOrganizationAdapter, times(6)).subscribeService(eq(orgId), any(), eq(ctx));
+        for (String code : List.of("RENTAL", "RESOURCE", "COMMERCIAL", "HRM", "NOTIFICATION", "PAYMENT")) {
+            verify(kernelOrganizationAdapter).subscribeService(orgId, code, ctx);
+        }
     }
 }

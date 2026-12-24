@@ -30,7 +30,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Jeton applicatif Kernel (compte platform-admin) pour les appels machine-à-machine
+ * Jeton applicatif Kernel (compte de service Rental) pour les appels machine-à-machine
  * (upload de fichiers, gouvernance des organisations, etc.) qui ne peuvent pas
  * s'appuyer sur la session d'un utilisateur.
  *
@@ -39,7 +39,7 @@ import java.util.concurrent.atomic.AtomicReference;
  *   <li><b>Connexion initiale</b> : discover-contexts puis select-context sur le contexte
  *       {@code kind=PLATFORM} (repli sur le premier contexte avec un WARN). Sur le Kernel dev,
  *       select-context répond {@code 202 nextStep=CONFIRM_MFA} : un code est envoyé
- *       <b>par email</b> au détenteur du compte platform-admin. Le provider garde le
+ *       <b>par email</b> au détenteur du compte de service. Le provider garde le
  *       {@code mfaToken} en mémoire et passe en {@link Status#MFA_REQUIRED}.</li>
  *   <li><b>Confirmation</b> : l'admin Rental saisit le code dans la console admin
  *       ({@code POST /api/admin/kernel/session/confirm-mfa}) → {@code /api/auth/login/mfa/confirm}
@@ -57,7 +57,10 @@ import java.util.concurrent.atomic.AtomicReference;
  * Si le refresh token est refusé (400/401), la session est effacée et le provider passe
  * en {@link Status#MFA_REQUIRED} sans redemander de code.
  *
- * <p>Rien ne part vers le Kernel si {@code kernel.integration-enabled=false}.
+ * <p>Rien ne part vers le Kernel si {@code kernel.integration-enabled=false}, ni en mode
+ * autorisations d'application ({@code kernel.app-grants-enabled=true}) : Rental appelle alors le
+ * Kernel avec sa seule clé, le compte de service ne se connecte jamais (aucun discover/select,
+ * aucun email MFA) et {@link #currentToken()} / {@link #freshToken()} renvoient vide.
  * Aucun jeton n'est jamais logué.</p>
  */
 @Service
@@ -93,7 +96,7 @@ public class KernelAppTokenProvider {
             String lastError) {
     }
 
-    static final String SESSION_ID = KernelAppSessionEntity.PLATFORM_ADMIN_ID;
+    static final String SESSION_ID = KernelAppSessionEntity.SESSION_ID;
     /** Le planificateur renouvelle le jeton quand il expire dans moins de 2 min. */
     static final Duration REFRESH_MARGIN = Duration.ofMinutes(2);
     /** {@link #freshToken()} renvoie le jeton en cache s'il reste au moins 30 s. */
@@ -145,6 +148,9 @@ public class KernelAppTokenProvider {
 
     /** Accès non bloquant : jeton en cache s'il n'est pas expiré. */
     public Optional<String> currentToken() {
+        if (appGrantsMode()) {
+            return Optional.empty();
+        }
         return validToken(Duration.ZERO);
     }
 
@@ -156,7 +162,7 @@ public class KernelAppTokenProvider {
      * et l'appelant bascule sur son repli local.
      */
     public Mono<Optional<String>> freshToken() {
-        if (!kernelProperties.isIntegrationEnabled()) {
+        if (!kernelProperties.isIntegrationEnabled() || appGrantsMode()) {
             return Mono.just(Optional.empty());
         }
         Optional<String> cached = validToken(FRESH_MARGIN);
@@ -177,14 +183,14 @@ public class KernelAppTokenProvider {
 
     /** État courant, sans jeton. */
     public SessionState getState() {
-        Status effective = kernelProperties.isIntegrationEnabled() ? status : Status.DISABLED;
+        Status effective = kernelProperties.isIntegrationEnabled() && !appGrantsMode() ? status : Status.DISABLED;
         return new SessionState(effective, contextId, accessExpiresAt, refreshExpiresAt,
                 mfaToken != null, mfaPendingSince, lastError);
     }
 
     /**
      * Action explicite de l'admin : relance discover/select. Peut envoyer un email
-     * contenant un code au détenteur du compte platform-admin.
+     * contenant un code au détenteur du compte de service.
      */
     public Mono<SessionState> requestMfa() {
         Optional<ValidationException> guard = checkUsable();
@@ -193,7 +199,7 @@ public class KernelAppTokenProvider {
         }
         if (!credentialsConfigured()) {
             return Mono.error(new ValidationException(
-                    "KERNEL_UNCONFIGURED: identifiants admin Kernel non configurés."));
+                    "KERNEL_UNCONFIGURED: compte de service Kernel non configuré."));
         }
         Instant since = mfaPendingSince;
         if (since != null && since.plus(MFA_REQUEST_COOLDOWN).isAfter(now())) {
@@ -240,7 +246,7 @@ public class KernelAppTokenProvider {
                                 "KERNEL_MFA_REJECTED: le Kernel n'a pas renvoyé de jeton"
                                         + kernelMessage(reply.body())));
                     }
-                    log.info("[kernel-app-token] MFA confirmé — session platform-admin ouverte");
+                    log.info("[kernel-app-token] MFA confirmé — session du compte de service ouverte");
                     return applyAndPersist(bundle).then(Mono.fromSupplier(this::getState));
                 });
     }
@@ -251,7 +257,7 @@ public class KernelAppTokenProvider {
 
     @PostConstruct
     void bootstrap() {
-        if (!kernelProperties.isIntegrationEnabled()) {
+        if (!kernelProperties.isIntegrationEnabled() || appGrantsMode()) {
             status = Status.DISABLED;
             return;
         }
@@ -266,7 +272,7 @@ public class KernelAppTokenProvider {
      * discover/select (qui peut envoyer un email MFA).
      */
     Mono<Void> initialize() {
-        if (!kernelProperties.isIntegrationEnabled()) {
+        if (!kernelProperties.isIntegrationEnabled() || appGrantsMode()) {
             status = Status.DISABLED;
             return Mono.empty();
         }
@@ -287,7 +293,7 @@ public class KernelAppTokenProvider {
     private Mono<Boolean> startupLogin() {
         if (!credentialsConfigured()) {
             status = Status.UNCONFIGURED;
-            log.warn("[kernel-app-token] identifiants admin Kernel non configurés — pas de jeton applicatif");
+            log.warn("[kernel-app-token] compte de service Kernel non configuré — pas de jeton applicatif");
             return Mono.just(false);
         }
         return loginSingleFlight("startup")
@@ -298,7 +304,7 @@ public class KernelAppTokenProvider {
     /** Toutes les minutes : renouvelle le jeton avant son expiration (jamais de discover/select). */
     @Scheduled(fixedDelay = 60_000L, initialDelay = 60_000L)
     void scheduledRefresh() {
-        if (!kernelProperties.isIntegrationEnabled()) {
+        if (!kernelProperties.isIntegrationEnabled() || appGrantsMode()) {
             return;
         }
         scheduledTick()
@@ -308,7 +314,7 @@ public class KernelAppTokenProvider {
     }
 
     Mono<Void> scheduledTick() {
-        if (!kernelProperties.isIntegrationEnabled()) {
+        if (!kernelProperties.isIntegrationEnabled() || appGrantsMode()) {
             return Mono.empty();
         }
         Status current = status;
@@ -446,8 +452,8 @@ public class KernelAppTokenProvider {
 
     private Mono<SelectOutcome> discoverAndSelect() {
         Map<String, Object> credentials = new HashMap<>();
-        credentials.put("principal", kernelProperties.getAdminUsername());
-        credentials.put("password", kernelProperties.getAdminPassword());
+        credentials.put("principal", kernelProperties.getServiceAccountUsername());
+        credentials.put("password", kernelProperties.getServiceAccountPassword());
         return postJson("/api/auth/discover-contexts", credentials)
                 .flatMap(reply -> {
                     if (!reply.is2xx()) {
@@ -537,7 +543,7 @@ public class KernelAppTokenProvider {
             status = Status.MFA_REQUIRED;
             lastError = null;
         }
-        log.warn("[kernel-app-token] MFA requis : code MFA envoyé par email au détenteur de platform-admin — "
+        log.warn("[kernel-app-token] MFA requis : code MFA envoyé par email au détenteur du compte de service — "
                 + "saisir le code via la console admin (Connexion Kernel). Aucune nouvelle demande ne sera "
                 + "envoyée automatiquement.");
     }
@@ -626,12 +632,22 @@ public class KernelAppTokenProvider {
             return Optional.of(new ValidationException(
                     "KERNEL_DISABLED: l'intégration Kernel est désactivée (kernel.integration-enabled=false)."));
         }
+        if (appGrantsMode()) {
+            return Optional.of(new ValidationException(
+                    "KERNEL_APP_GRANTS: Rental utilise les autorisations d'application des entreprises ; "
+                            + "le compte de service n'est plus utilisé (kernel.app-grants-enabled=true)."));
+        }
         return Optional.empty();
     }
 
+    /** Mode autorisations d'application : le compte de service ne se connecte jamais. */
+    private boolean appGrantsMode() {
+        return kernelProperties.isAppGrantsEnabled();
+    }
+
     private boolean credentialsConfigured() {
-        String username = kernelProperties.getAdminUsername();
-        String password = kernelProperties.getAdminPassword();
+        String username = kernelProperties.getServiceAccountUsername();
+        String password = kernelProperties.getServiceAccountPassword();
         return username != null && !username.isBlank() && password != null && !password.isBlank();
     }
 

@@ -69,7 +69,8 @@ public class VehicleUseCaseImpl implements VehicleUseCase {
 
     @Transactional
     public Mono<VehicleResponseDTO> createVehicle(UUID orgId, VehicleRequestDTO request) {
-        return organizationRepository.findById(Objects.requireNonNull(orgId))
+        return Mono.fromRunnable(() -> VehicleRequestValidator.validate(request, true))
+                .then(Mono.defer(() -> organizationRepository.findById(Objects.requireNonNull(orgId))))
                 .switchIfEmpty(Mono.<OrganizationEntity>error(new RuntimeException("Organisation non trouvée")))
                 .flatMap(org -> {
                     if (kernelProperties.isIntegrationEnabled() && org.getKernelOrganizationId() != null) {
@@ -77,6 +78,7 @@ public class VehicleUseCaseImpl implements VehicleUseCase {
                     }
                     return createVehicleLocal(org, orgId, request);
                 })
+                .flatMap(vehicle -> applyInitialPricing(vehicle, request))
                 .flatMap(this::enrichVehicle)
                 .doOnSuccess(v -> eventPublisher.publishEvent(
                         new AuditEvent("CREATE_VEHICLE", "VEHICLE", "Véhicule ajouté : " + v.licencePlate())));
@@ -114,6 +116,17 @@ public class VehicleUseCaseImpl implements VehicleUseCase {
                                                         : Mono.error(ex));
                                     }));
                 });
+    }
+
+    /**
+     * Tarifs saisis à la création : sans prix, le véhicule n'apparaît pas au catalogue client.
+     * Le prix par heure est facultatif (la réservation à l'heure est alors masquée côté client).
+     */
+    private Mono<VehicleEntity> applyInitialPricing(VehicleEntity vehicle, VehicleRequestDTO request) {
+        return pricingService.setPricing(
+                        vehicle.getOrganizationId(), ResourceType.VEHICLE, vehicle.getId(),
+                        request.pricePerHour(), request.pricePerDay(), null)
+                .thenReturn(vehicle);
     }
 
     private boolean shouldFallbackToLocalVehicle(Throwable ex) {
@@ -206,7 +219,8 @@ public class VehicleUseCaseImpl implements VehicleUseCase {
         Json engineJson = Json.of(objectMapper.writeValueAsString(request.engineDetails()));
         Json fuelEfficiencyJson = Json.of(objectMapper.writeValueAsString(request.fuelEfficiency()));
         Json insuranceJson = Json.of(objectMapper.writeValueAsString(request.insuranceDetails()));
-        Json descJson = Json.of(objectMapper.writeValueAsString(request.description()));
+        Json descJson = Json.of(objectMapper.writeValueAsString(
+                request.description() != null ? request.description() : new String[0]));
         Json imgsJson = Json.of(objectMapper.writeValueAsString(request.images()));
 
         return VehicleEntity.builder()
@@ -215,13 +229,12 @@ public class VehicleUseCaseImpl implements VehicleUseCase {
                 .agencyId(request.agencyId())
                 .categoryId(request.categoryId())
                 .licencePlate(request.licencePlate())
-                .vinNumber(request.vinNumber())
+                .vinNumber(blankToNull(request.vinNumber()))
                 .brand(request.brand())
                 .model(request.model())
                 .yearProduction(request.yearProduction())
                 .places(request.places())
                 .kilometrage(request.kilometrage())
-                .statut(request.statut())
                 .color(request.color())
                 .transmission(request.transmission())
                 .functionalities(functionalitiesJson)
@@ -235,6 +248,14 @@ public class VehicleUseCaseImpl implements VehicleUseCase {
                 .rating(0.0)
                 .isNewRecord(true)
                 .build();
+    }
+
+    /**
+     * VIN facultatif : une chaîne vide est enregistrée NULL (la colonne vin_number est UNIQUE, plusieurs
+     * véhicules sans VIN ne doivent pas entrer en conflit). Le Kernel reçoit alors l'immatriculation.
+     */
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     private Mono<Void> updateAgencyVehicleStats(UUID agencyId, int increment) {
@@ -325,19 +346,23 @@ public class VehicleUseCaseImpl implements VehicleUseCase {
 
     @Transactional
     public Mono<VehicleResponseDTO> updateVehicle(UUID id, VehicleRequestDTO request) {
-        return vehicleRepository.findById(Objects.requireNonNull(id))
+        return Mono.fromRunnable(() -> VehicleRequestValidator.validate(request, false))
+            .then(Mono.defer(() -> vehicleRepository.findById(Objects.requireNonNull(id))))
             .switchIfEmpty(Mono.error(new RuntimeException("Véhicule non trouvé")))
                 .flatMap(v -> {
                     v.setAgencyId(request.agencyId());
                     v.setCategoryId(request.categoryId());
                     v.setLicencePlate(request.licencePlate());
-                    v.setVinNumber(request.vinNumber());
+                    v.setVinNumber(blankToNull(request.vinNumber()));
                     v.setBrand(request.brand());
                     v.setModel(request.model());
                     v.setYearProduction(request.yearProduction());
                     v.setPlaces(request.places());
                     v.setKilometrage(request.kilometrage());
-                    v.setStatut(request.statut());
+                    // Le statut se gère dans « Tarifs & statut » : absent du formulaire, il est conservé.
+                    if (request.statut() != null && !request.statut().isBlank()) {
+                        v.setStatut(request.statut());
+                    }
                     v.setColor(request.color());
                     v.setTransmission(request.transmission());
                     try {
@@ -345,7 +370,9 @@ public class VehicleUseCaseImpl implements VehicleUseCase {
                         v.setEngineDetails(Json.of(objectMapper.writeValueAsString(request.engineDetails())));
                         v.setFuelEfficiency(Json.of(objectMapper.writeValueAsString(request.fuelEfficiency())));
                         v.setInsuranceDetails(Json.of(objectMapper.writeValueAsString(request.insuranceDetails())));
-                        v.setDescriptionList(Json.of(objectMapper.writeValueAsString(request.description())));
+                        if (request.description() != null) {
+                            v.setDescriptionList(Json.of(objectMapper.writeValueAsString(request.description())));
+                        }
                         v.setImagesList(Json.of(objectMapper.writeValueAsString(request.images())));
                     } catch (Exception e) {
                         return Mono.error(new RuntimeException("Erreur de sérialisation des données véhicule"));

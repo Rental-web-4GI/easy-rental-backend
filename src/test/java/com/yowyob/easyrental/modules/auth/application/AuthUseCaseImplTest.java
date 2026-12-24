@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.yowyob.easyrental.config.EasyRentalProperties;
 import com.yowyob.easyrental.kernel.config.KernelClientProperties;
-import com.yowyob.easyrental.kernel.infrastructure.dto.KernelLoginResult;
 import com.yowyob.easyrental.modules.audit.domain.port.in.AuditUseCase;
 import com.yowyob.easyrental.modules.auth.domain.port.out.UserRepositoryPort;
 import com.yowyob.easyrental.modules.auth.domain.UserEntity;
@@ -31,7 +30,6 @@ import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
 import java.math.BigDecimal;
-import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -44,6 +42,8 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 
 import com.yowyob.easyrental.kernel.domain.KernelRequestContext;
+import com.yowyob.easyrental.kernel.domain.KernelSessionExpiredException;
+import com.yowyob.easyrental.kernel.application.KernelSessionStore;
 import java.util.List;
 
 @ExtendWith(MockitoExtension.class)
@@ -72,7 +72,7 @@ class AuthUseCaseImplTest {
     @Mock
     private com.yowyob.easyrental.kernel.application.KernelUserMappingService kernelUserMappingService;
     @Mock
-    private com.yowyob.easyrental.kernel.application.KernelSessionStore kernelSessionStore;
+    private KernelSessionStore kernelSessionStore;
     @Mock
     private com.yowyob.easyrental.kernel.application.KernelOrganizationBootstrapService kernelOrganizationBootstrapService;
     @Mock
@@ -81,6 +81,8 @@ class AuthUseCaseImplTest {
     private com.yowyob.easyrental.kernel.infrastructure.adapter.KernelTpAdapter kernelTpAdapter;
     @Mock
     private AuditUseCase auditUseCase;
+    @Mock
+    private com.yowyob.easyrental.modules.onboarding.domain.port.in.OwnerSignupUseCase ownerSignupUseCase;
 
     @InjectMocks
     private AuthUseCaseImpl authUseCase;
@@ -251,8 +253,44 @@ class AuthUseCaseImplTest {
     }
 
     @Test
-    void refreshToken_whenLocalTokenValid_andKernelEnabled_andSessionExpired_refreshesKernelToken() {
-        // Arrange
+    void registerOrganization_modeKernel_delegueALInscriptionProprietaire() {
+        when(kernelProperties.isIntegrationEnabled()).thenReturn(true);
+        when(ownerSignupUseCase.signup(any())).thenReturn(Mono.just(
+                new com.yowyob.easyrental.modules.onboarding.dto.OwnerSignupResponse(
+                        "jane.doe", "jane.doe@yowyob.com", "EMAIL_VERIFICATION_REQUIRED")));
+
+        StepVerifier.create(authUseCase.registerOrganization(
+                        new OrgRegisterRequest("Jane", "Doe", "org@test.com", "Secret#2026x", "My Org")))
+                .expectErrorMatches(ex -> ex instanceof ValidationException
+                        && ex.getMessage().startsWith("EMAIL_NOT_VERIFIED")
+                        && ex.getMessage().contains("jane.doe"))
+                .verify();
+
+        org.mockito.Mockito.verify(ownerSignupUseCase).signup(org.mockito.ArgumentMatchers.argThat(
+                r -> "ORGANIZATION".equals(r.kind()) && "org@test.com".equals(r.email())));
+        org.mockito.Mockito.verify(orgRepository, org.mockito.Mockito.never()).save(any());
+    }
+
+    @Test
+    void registerFreelance_modeKernel_delegueAvecLeTypeFreelance() {
+        when(kernelProperties.isIntegrationEnabled()).thenReturn(true);
+        when(ownerSignupUseCase.signup(any())).thenReturn(Mono.just(
+                new com.yowyob.easyrental.modules.onboarding.dto.OwnerSignupResponse(
+                        "jane.doe", null, "EMAIL_VERIFICATION_REQUIRED")));
+
+        StepVerifier.create(authUseCase.registerFreelance(new com.yowyob.easyrental.modules.auth.dto
+                        .RegisterFreelanceRequest("Jane", "Doe", "fr@test.com", "+237690000000", "Douala",
+                        "Secret#2026x", null)))
+                .expectErrorMatches(ex -> ex.getMessage().startsWith("EMAIL_NOT_VERIFIED"))
+                .verify();
+
+        org.mockito.Mockito.verify(ownerSignupUseCase).signup(org.mockito.ArgumentMatchers.argThat(
+                r -> "FREELANCE".equals(r.kind()) && "fr@test.com".equals(r.email())));
+        org.mockito.Mockito.verify(orgRepository, org.mockito.Mockito.never()).save(any());
+    }
+
+    @Test
+    void refreshToken_proprietaire_sessionKernelRenouvelee_nouveauJwt() {
         String email = "owner@test.com";
         UserEntity user = UserEntity.builder().id(UUID.randomUUID()).email(email).role("ORGANIZATION").build();
 
@@ -261,20 +299,48 @@ class AuthUseCaseImplTest {
         when(jwtUtil.getUsernameFromToken(anyString())).thenReturn(email);
         when(jwtUtil.generateToken(anyString(), any())).thenReturn("new-local-token");
         when(userRepository.findByEmail(email)).thenReturn(Mono.just(user));
-        // kernel session expirée (resolve retourne empty)
-        // refresh token disponible
-        when(kernelSessionStore.resolve(email)).thenReturn(Optional.empty());
-        when(kernelSessionStore.resolveRefreshToken(email)).thenReturn(Optional.of("old-refresh-token"));
-        when(kernelAuthAdapter.refresh("old-refresh-token"))
-                .thenReturn(Mono.just(KernelLoginResult.authenticated("new-kernel-token")));
+        // Le store renouvelle lui-même le jeton Kernel expiré.
+        when(kernelSessionStore.freshSession(email)).thenReturn(Mono.just(
+                new KernelSessionStore.OwnerSession("new-kernel-token", "new-refresh", "tenant-1")));
 
-        // Act
         AuthResponse response = authUseCase.refreshToken("Bearer some-valid-local-token").block();
 
-        // Assert
         assertNotNull(response);
-        assertNotNull(response.token());
-        verify(kernelSessionStore).store(email, "new-kernel-token");
+        org.junit.jupiter.api.Assertions.assertEquals("new-local-token", response.token());
+        verify(kernelSessionStore).freshSession(email);
+    }
+
+    @Test
+    void refreshToken_proprietaire_sessionKernelExpiree_401() {
+        String email = "owner@test.com";
+        UserEntity user = UserEntity.builder().id(UUID.randomUUID()).email(email).role("ORGANIZATION").build();
+
+        when(kernelProperties.isIntegrationEnabled()).thenReturn(true);
+        when(jwtUtil.validateToken(anyString())).thenReturn(true);
+        when(jwtUtil.getUsernameFromToken(anyString())).thenReturn(email);
+        when(userRepository.findByEmail(email)).thenReturn(Mono.just(user));
+        when(kernelSessionStore.freshSession(email)).thenReturn(Mono.error(new KernelSessionExpiredException()));
+
+        StepVerifier.create(authUseCase.refreshToken("Bearer some-valid-local-token"))
+                .expectErrorMatches(ex -> ex instanceof KernelSessionExpiredException e
+                        && e.getStatus() == org.springframework.http.HttpStatus.UNAUTHORIZED)
+                .verify();
+    }
+
+    @Test
+    void refreshToken_proprietaire_sansSessionKernel_401() {
+        String email = "owner@test.com";
+        UserEntity user = UserEntity.builder().id(UUID.randomUUID()).email(email).role("ORGANIZATION").build();
+
+        when(kernelProperties.isIntegrationEnabled()).thenReturn(true);
+        when(jwtUtil.validateToken(anyString())).thenReturn(true);
+        when(jwtUtil.getUsernameFromToken(anyString())).thenReturn(email);
+        when(userRepository.findByEmail(email)).thenReturn(Mono.just(user));
+        when(kernelSessionStore.freshSession(email)).thenReturn(Mono.empty());
+
+        StepVerifier.create(authUseCase.refreshToken("Bearer some-valid-local-token"))
+                .expectError(KernelSessionExpiredException.class)
+                .verify();
     }
 
     @Test
@@ -294,7 +360,8 @@ class AuthUseCaseImplTest {
         String kernelToken = "kernel-access-token";
 
         when(kernelProperties.isIntegrationEnabled()).thenReturn(true);
-        when(kernelSessionStore.resolve(email)).thenReturn(Optional.of(kernelToken));
+        when(kernelSessionStore.freshSession(email)).thenReturn(Mono.just(
+                new KernelSessionStore.OwnerSession(kernelToken, null, null)));
         when(kernelAuthAdapter.requestEmailVerification(any(KernelRequestContext.class)))
                 .thenReturn(Mono.just(org.mockito.Mockito.mock(com.fasterxml.jackson.databind.JsonNode.class)));
 

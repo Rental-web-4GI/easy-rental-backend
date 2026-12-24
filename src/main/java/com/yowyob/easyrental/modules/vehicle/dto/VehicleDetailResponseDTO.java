@@ -12,4 +12,12 @@ public record VehicleDetailResponseDTO(
     Double rating,
     List<ReviewResponseDTO> reviews,
     Boolean isDriverBookingRequired
-) {}
+) {
+
+    /** Vue publique : voir {@link VehicleResponseDTO#toPublicView()}. */
+    public VehicleDetailResponseDTO toPublicView() {
+        return new VehicleDetailResponseDTO(
+            vehicle != null ? vehicle.toPublicView() : null, pricing, schedule, rating, reviews,
+            isDriverBookingRequired);
+    }
+}

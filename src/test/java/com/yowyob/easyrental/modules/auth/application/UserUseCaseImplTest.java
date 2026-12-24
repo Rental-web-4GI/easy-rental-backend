@@ -6,6 +6,7 @@ import com.yowyob.easyrental.modules.auth.dto.PasswordUpdateDTO;
 import com.yowyob.easyrental.modules.auth.dto.UserProfileUpdateDTO;
 import com.yowyob.easyrental.modules.permission.domain.port.out.PermissionRepositoryPort;
 import com.yowyob.easyrental.modules.permission.domain.PermissionEntity;
+import com.yowyob.easyrental.shared.exception.ValidationException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -19,6 +20,7 @@ import reactor.test.StepVerifier;
 import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -41,7 +43,7 @@ class UserUseCaseImplTest {
         when(userRepository.findById(userId)).thenReturn(Mono.just(user));
         when(userRepository.save(any())).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
 
-        StepVerifier.create(userUseCase.updateProfile(userId, new UserProfileUpdateDTO("New", "User")))
+        StepVerifier.create(userUseCase.updateProfile(userId, new UserProfileUpdateDTO("New", "User", null)))
                 .expectNextMatches(u -> u.getFirstname().equals("New") && u.getFullname().equals("New User"))
                 .verifyComplete();
     }
@@ -51,7 +53,7 @@ class UserUseCaseImplTest {
         UUID userId = UUID.randomUUID();
         when(userRepository.findById(userId)).thenReturn(Mono.empty());
 
-        StepVerifier.create(userUseCase.updateProfile(userId, new UserProfileUpdateDTO("A", "B")))
+        StepVerifier.create(userUseCase.updateProfile(userId, new UserProfileUpdateDTO("A", "B", null)))
                 .expectErrorMatches(e -> e.getMessage().equals("Utilisateur non trouvé"))
                 .verify();
     }
@@ -116,6 +118,75 @@ class UserUseCaseImplTest {
                 UserEntity.builder().id(userId).role("STAFF").posteId(null).build()));
 
         StepVerifier.create(userUseCase.getUserPermissions(userId))
+                .verifyComplete();
+    }
+
+    // --- Téléphone du profil ---------------------------------------------------------------
+
+    private UserEntity stubUser(UUID userId, String role, String phone) {
+        UserEntity user = UserEntity.builder().id(userId).firstname("A").lastname("B").role(role).phone(phone).build();
+        when(userRepository.findById(userId)).thenReturn(Mono.just(user));
+        lenient().when(userRepository.save(any())).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
+        return user;
+    }
+
+    @Test
+    void clientShouldSavePhoneInE164() {
+        UUID userId = UUID.randomUUID();
+        stubUser(userId, "CLIENT", null);
+
+        StepVerifier.create(userUseCase.updateProfile(userId, new UserProfileUpdateDTO("A", "B", "6 78 12 34 56")))
+                .expectNextMatches(u -> "+237678123456".equals(u.getPhone()))
+                .verifyComplete();
+    }
+
+    @Test
+    void clientShouldClearPhoneWithBlankValue() {
+        UUID userId = UUID.randomUUID();
+        stubUser(userId, "CLIENT", "+237678123456");
+
+        StepVerifier.create(userUseCase.updateProfile(userId, new UserProfileUpdateDTO("A", "B", "  ")))
+                .expectNextMatches(u -> u.getPhone() == null)
+                .verifyComplete();
+    }
+
+    @Test
+    void nullPhoneShouldKeepCurrentPhone() {
+        UUID userId = UUID.randomUUID();
+        stubUser(userId, "CLIENT", "+237678123456");
+
+        StepVerifier.create(userUseCase.updateProfile(userId, new UserProfileUpdateDTO("A", "B", null)))
+                .expectNextMatches(u -> "+237678123456".equals(u.getPhone()))
+                .verifyComplete();
+    }
+
+    @Test
+    void clientInvalidPhoneShouldBeRejected() {
+        UUID userId = UUID.randomUUID();
+        stubUser(userId, "CLIENT", null);
+
+        StepVerifier.create(userUseCase.updateProfile(userId, new UserProfileUpdateDTO("A", "B", "12345")))
+                .expectErrorMatches(e -> e instanceof ValidationException && e.getMessage().startsWith("Téléphone"))
+                .verify();
+    }
+
+    @Test
+    void ownerShouldNotChangeVerifiedPhoneFromProfile() {
+        UUID userId = UUID.randomUUID();
+        stubUser(userId, "ORGANIZATION", "+237678123456");
+
+        StepVerifier.create(userUseCase.updateProfile(userId, new UserProfileUpdateDTO("A", "B", "699999999")))
+                .expectError(ValidationException.class)
+                .verify();
+    }
+
+    @Test
+    void ownerSendingSamePhoneShouldBeAccepted() {
+        UUID userId = UUID.randomUUID();
+        stubUser(userId, "ORGANIZATION", "+237678123456");
+
+        StepVerifier.create(userUseCase.updateProfile(userId, new UserProfileUpdateDTO("A", "B", "678123456")))
+                .expectNextMatches(u -> "+237678123456".equals(u.getPhone()))
                 .verifyComplete();
     }
 }

@@ -16,4 +16,11 @@ public interface AuthUserPort {
     Mono<UserEntity> findByEmail(String email);
 
     Mono<UserEntity> findById(UUID id);
+
+    /**
+     * Enregistre le téléphone (E.164) de l'utilisateur seulement s'il n'en a pas encore.
+     *
+     * @return {@code true} si le numéro a été enregistré, {@code false} si un numéro existait déjà
+     */
+    Mono<Boolean> savePhoneIfMissing(UUID id, String phone);
 }

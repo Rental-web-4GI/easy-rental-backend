@@ -5,7 +5,7 @@ services:
     environment:
       POSTGRES_DB: easyrental
       POSTGRES_USER: easyrental
-      POSTGRES_PASSWORD: easyrental123
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD manquant (.env)}
     ports:
       - "5433:5432"
     volumes:
@@ -78,23 +78,20 @@ services:
       - "8081:8081"
     environment:
       SPRING_PROFILES_ACTIVE: docker
-      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET requis dans .env}
+      # Secrets : fournis par le fichier .env du serveur (jamais dans le dépôt, voir .env.example)
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD manquant (.env)}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET manquant (.env)}
+      # ---- Kernel Yowyob (dev) ----
+      KERNEL_INTEGRATION_ENABLED: ${KERNEL_INTEGRATION_ENABLED:-true}
+      KERNEL_BASE_URL: ${KERNEL_BASE_URL:-https://kernel-core-dev.yowyob.com/kernel-api}
+      KERNEL_CLIENT_ID: ${KERNEL_CLIENT_ID:-easy-rental-backend-32cb9f5a}
+      KERNEL_API_KEY: ${KERNEL_API_KEY:?KERNEL_API_KEY manquant (.env)}
+      KERNEL_APP_GRANTS_ENABLED: ${KERNEL_APP_GRANTS_ENABLED:-true}
+      KERNEL_PUBLIC_BASE_URL: ${KERNEL_PUBLIC_BASE_URL:-https://kernel-core-dev.yowyob.com/kernel-api}
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: 6379
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       SPRING_ELASTICSEARCH_URIS: http://elasticsearch:9200
-      # ---- Kernel-core integration (prod) ----
-      KERNEL_INTEGRATION_ENABLED: "true"
-      KERNEL_BASE_URL: ${KERNEL_BASE_URL:-https://kernel-core.yowyob.com/kernel-api}
-      KERNEL_CLIENT_ID: ${KERNEL_CLIENT_ID:-prod-platform-backend}
-      KERNEL_API_KEY: ${KERNEL_API_KEY:?KERNEL_API_KEY requis dans .env}
-      # ---- Kernel admin (obtention du jeton applicatif) ----
-      KERNEL_ADMIN_USERNAME: ${KERNEL_ADMIN_USERNAME:-}
-      KERNEL_ADMIN_PASSWORD: ${KERNEL_ADMIN_PASSWORD:-}
-      KERNEL_TENANT_ID: ${KERNEL_TENANT_ID:-11111111-1111-1111-1111-111111111111}
-      # ---- Support / console URLs ----
-      SUPPORT_ADMIN_EMAIL: ${SUPPORT_ADMIN_EMAIL:-rentalreseau01@gmail.com}
-      SUPPORT_CONSOLE_URL: ${SUPPORT_CONSOLE_URL:-https://rental.yowyob.com/admin}
     depends_on:
       postgres:
         condition: service_healthy

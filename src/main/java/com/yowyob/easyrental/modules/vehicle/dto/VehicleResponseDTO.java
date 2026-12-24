@@ -34,4 +34,15 @@ public record VehicleResponseDTO(
 
     // PRIX
     PricingEntity pricing
-) {}
+) {
+
+    /**
+     * Vue publique (client, visiteur) : le VIN et l'assurance sont des données internes à la flotte.
+     */
+    public VehicleResponseDTO toPublicView() {
+        return new VehicleResponseDTO(
+            id, agencyId, categoryId, licencePlate, null, brand, model, yearProduction, places, kilometrage,
+            statut, color, transmission, functionalities, engineDetails, fuelEfficiency, null, description,
+            images, pricing);
+    }
+}

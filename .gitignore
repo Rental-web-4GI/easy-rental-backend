@@ -48,5 +48,5 @@ project_context.txt
 
 import_context_window.ps1
 
-# Jeton du noyau : jamais dans le dépôt
+# Jetons Kernel locaux (scripts d essai) : jamais dans le dépôt
 .kernel-refresh-token

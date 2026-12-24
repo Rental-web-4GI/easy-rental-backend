@@ -90,8 +90,16 @@ public class OrganizationEntity implements Persistable<UUID> {
     private Boolean isDriverBookingRequired = true;
 
     private UUID kernelOrganizationId;
+    /** Tenant Kernel de l'espace Yowyob du propriétaire (contexte SHARED_SPACE). */
+    private UUID kernelTenantId;
     @Builder.Default
     private String governanceStatus = "APPROVED";
+
+    /** Autorisation d'application donnée à Rental dans le Kernel : null (jamais), GRANTED, REVOKED. */
+    private String kernelAppGrantStatus;
+    private LocalDateTime kernelAppGrantedAt;
+    /** Permissions accordées à Rental, séparées par des virgules. */
+    private String kernelAppGrantPermissions;
 
     // Freelance (individual) vs Company account
     @Builder.Default
