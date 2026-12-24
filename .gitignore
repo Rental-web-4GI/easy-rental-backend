@@ -47,3 +47,6 @@ projet_complet.txt
 project_context.txt
 
 import_context_window.ps1
+
+# Jetons Kernel locaux (scripts d essai) : jamais dans le dépôt
+.kernel-refresh-token

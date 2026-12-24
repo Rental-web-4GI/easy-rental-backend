@@ -309,8 +309,6 @@ public class SubscriptionUseCaseImpl implements SubscriptionUseCase {
                                                         .maxDrivers(defaultQuota(request.maxDrivers()))
                                                         .maxAgencies(defaultQuota(request.maxAgencies()))
                                                         .maxUsers(defaultQuota(request.maxUsers()))
-                                                        .hasGeofencing(Boolean.TRUE.equals(request.hasGeofencing()))
-                                                        .hasChat(Boolean.TRUE.equals(request.hasChat()))
                                                         .targetType(normalizeTargetType(request.targetType()))
                                                         .isNewRecord(true)
                                                         .build();
@@ -355,12 +353,7 @@ public class SubscriptionUseCaseImpl implements SubscriptionUseCase {
                 if (update.getMaxUsers() != null) {
                         existing.setMaxUsers(update.getMaxUsers());
                 }
-                if (update.getHasGeofencing() != null) {
-                        existing.setHasGeofencing(update.getHasGeofencing());
-                }
-                if (update.getHasChat() != null) {
-                        existing.setHasChat(update.getHasChat());
-                }
+                // has_geofencing / has_chat : options obsolètes, plus modifiables (voir SubscriptionPlanEntity).
                 if (update.getTargetType() != null && !update.getTargetType().isBlank()) {
                         existing.setTargetType(normalizeTargetType(update.getTargetType()));
                 }

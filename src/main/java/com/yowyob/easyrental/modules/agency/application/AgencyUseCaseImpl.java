@@ -1,6 +1,10 @@
 package com.yowyob.easyrental.modules.agency.application;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import org.springframework.security.core.context.ReactiveSecurityContextHolder;
+import org.springframework.http.HttpStatus;
+import com.yowyob.easyrental.shared.exception.HttpStatusException;
+import com.yowyob.easyrental.kernel.application.KernelAgencyPushService;
 import com.yowyob.easyrental.kernel.config.KernelClientProperties;
 import com.yowyob.easyrental.kernel.infrastructure.KernelContextHolder;
 import com.yowyob.easyrental.kernel.infrastructure.KernelResponseSupport;
@@ -10,9 +14,13 @@ import com.yowyob.easyrental.modules.agency.dto.AgencyRequestDTO;
 import com.yowyob.easyrental.modules.agency.dto.AgencyResponseDTO;
 import com.yowyob.easyrental.modules.agency.mapper.AgencyMapper;
 import com.yowyob.easyrental.modules.agency.domain.port.out.AgencyRepositoryPort;
+import com.yowyob.easyrental.modules.auth.domain.UserEntity;
+import com.yowyob.easyrental.modules.auth.domain.port.out.UserRepositoryPort;
+import com.yowyob.easyrental.modules.organization.domain.OrganizationEntity;
 import com.yowyob.easyrental.modules.organization.domain.port.out.OrganizationRepositoryPort;
 import com.yowyob.easyrental.modules.subscription.domain.port.out.SubscriptionPlanRepositoryPort;
 import com.yowyob.easyrental.shared.events.AuditEvent;
+import com.yowyob.easyrental.shared.utils.PhoneNumbers;
 import com.yowyob.easyrental.modules.agency.domain.port.in.AgencyUseCase;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
@@ -26,6 +34,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -40,18 +49,38 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
     private final KernelClientProperties kernelProperties;
     private final KernelOrganizationAdapter kernelOrganizationAdapter;
     private final com.yowyob.easyrental.modules.rating.domain.port.in.RatingUseCase ratingUseCase;
-    private final com.yowyob.easyrental.modules.auth.domain.port.out.UserRepositoryPort userRepository;
+    private final KernelAgencyPushService kernelAgencyPushService;
+    private final UserRepositoryPort userRepository;
+
+    /** Libellé du champ dans les messages d'erreur de téléphone. */
+    private static final String PHONE_LABEL = "Téléphone de l'agence";
 
     @Transactional
-    public Mono<AgencyResponseDTO> createAgency(UUID orgId, AgencyRequestDTO request) {
+    public Mono<AgencyResponseDTO> createAgency(UUID orgId, AgencyRequestDTO rawRequest) {
+        return ensureCallerOwnsOrganization(orgId).then(Mono.defer(() -> doCreateAgency(orgId, rawRequest)));
+    }
+
+    private Mono<AgencyResponseDTO> doCreateAgency(UUID orgId, AgencyRequestDTO rawRequest) {
+        // Règles du formulaire (400 en français), puis téléphone d'agence : mobile ou fixe camerounais,
+        // enregistré en E.164 (400 si invalide).
+        return Mono.fromCallable(() -> {
+                    AgencyRequestValidator.validate(rawRequest, true);
+                    String phone = PhoneNumbers.normalizeOptional(rawRequest.phone(), PhoneNumbers.Kind.CM,
+                            PHONE_LABEL);
+                    return Objects.equals(phone, rawRequest.phone()) ? rawRequest : rawRequest.withPhone(phone);
+                })
+            .flatMap(request -> createAgencyNormalized(orgId, request));
+    }
+
+    private Mono<AgencyResponseDTO> createAgencyNormalized(UUID orgId, AgencyRequestDTO request) {
         return organizationRepository.findById(Objects.requireNonNull(orgId))
             .switchIfEmpty(Mono.error(new RuntimeException("Organisation non trouvée")))
-            .flatMap(org -> {
+            .flatMap(org -> withDefaultPhone(org, request).flatMap(withPhone -> {
                 if (kernelProperties.isIntegrationEnabled() && org.getKernelOrganizationId() != null) {
-                    return createAgencyViaKernel(org, request);
+                    return createAgencyViaKernel(org, withPhone);
                 }
-                return createAgencyLocal(org, orgId, request);
-            })
+                return createAgencyLocal(org, orgId, withPhone);
+            }))
             .doOnSuccess(a -> eventPublisher.publishEvent(new AuditEvent("CREATE_AGENCY", "AGENCY",
                     "Agence créée : " + a.getName())))
             .map(agencyMapper::toDto);
@@ -86,6 +115,28 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
                         }));
     }
 
+    /**
+     * Agence créée sans téléphone : celui de l'organisation, à défaut le mobile vérifié du propriétaire
+     * ({@code users.phone}, rempli à l'étape SMS de l'inscription). Un numéro illisible n'est pas repris.
+     */
+    private Mono<AgencyRequestDTO> withDefaultPhone(OrganizationEntity org, AgencyRequestDTO request) {
+        if (request.phone() != null) {
+            return Mono.just(request);
+        }
+        Optional<String> orgPhone = PhoneNumbers.normalize(org.getPhone(), PhoneNumbers.Kind.CM);
+        if (orgPhone.isPresent()) {
+            return Mono.just(request.withPhone(orgPhone.get()));
+        }
+        if (org.getOwnerId() == null) {
+            return Mono.just(request);
+        }
+        return userRepository.findById(org.getOwnerId())
+                .map(UserEntity::getPhone)
+                .flatMap(phone -> Mono.justOrEmpty(PhoneNumbers.normalize(phone, PhoneNumbers.Kind.CM)))
+                .map(request::withPhone)
+                .defaultIfEmpty(request);
+    }
+
     private Map<String, Object> buildKernelAgencyPayload(AgencyRequestDTO request) {
         Map<String, Object> payload = new HashMap<>();
         String name = request.name();
@@ -99,18 +150,25 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
         if (request.description() != null) {
             payload.put("description", request.description());
         }
-        if (request.address() != null) {
+        if (hasText(request.address())) {
             payload.put("address", request.address());
+            // Nom du champ adresse dans CreateAgencyRequest.
+            payload.put("location", request.address());
         }
         if (request.city() != null) {
             payload.put("city", request.city());
         }
         payload.put("country", request.country() != null ? request.country() : "CM");
-        if (request.phone() != null) {
+        // Email facultatif : une chaîne vide n'est pas envoyée au Kernel.
+        if (hasText(request.phone())) {
             payload.put("phone", request.phone());
         }
-        if (request.email() != null) {
+        if (hasText(request.email())) {
             payload.put("email", request.email());
+        }
+        if (request.latitude() != null && request.longitude() != null) {
+            payload.put("latitude", request.latitude());
+            payload.put("longitude", request.longitude());
         }
         return payload;
     }
@@ -134,12 +192,30 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
         }
         String phone = KernelResponseSupport.textOrNull(kernelNode, "phone");
         if (phone != null) {
-            agency.setPhone(phone);
+            agency.setPhone(PhoneNumbers.toE164OrRaw(phone));
         }
         String email = KernelResponseSupport.textOrNull(kernelNode, "email");
         if (email != null) {
             agency.setEmail(email);
         }
+        applyKernelLocation(agency, kernelNode);
+    }
+
+    /**
+     * Position tenue par le Kernel ({@code latitude}/{@code longitude}) : reprise seulement si les deux sont
+     * renseignées (et pas 0/0, valeur par défaut). Une position absente du Kernel ne vide pas celle de Rental.
+     */
+    static void applyKernelLocation(AgencyEntity agency, JsonNode kernelNode) {
+        JsonNode lat = kernelNode.path("latitude");
+        JsonNode lng = kernelNode.path("longitude");
+        if (!lat.isNumber() || !lng.isNumber()) {
+            return;
+        }
+        if (lat.asDouble() == 0.0 && lng.asDouble() == 0.0) {
+            return;
+        }
+        agency.setLatitude(lat.asDouble());
+        agency.setLongitude(lng.asDouble());
     }
 
     private Mono<AgencyEntity> createAgencyLocal(
@@ -173,7 +249,8 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
                 .postalCode(request.postalCode())
                 .region(request.region())
                 .phone(request.phone())
-                .email(request.email())
+                // Email facultatif : vide → aucun email propre (celui de l'organisation est affiché).
+                .email(hasText(request.email()) ? request.email().trim() : null)
                 .managerId(request.managerId())
                 .latitude(request.latitude())
                 .longitude(request.longitude())
@@ -228,7 +305,7 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
                                         .flatMap(plan -> {
                                             List<Mono<AgencyEntity>> upserts = kernelAgencies.stream()
                                                     .map(kernelNode -> upsertAgencyFromKernel(
-                                                            org.getId(),
+                                                            org,
                                                             kernelNode,
                                                             localAgencies,
                                                             plan.getMaxAgencies()))
@@ -255,7 +332,9 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
     }
 
     private Mono<AgencyEntity> upsertAgencyFromKernel(
-            UUID orgId, JsonNode kernelNode, List<AgencyEntity> localAgencies, Integer maxAgencies) {
+            com.yowyob.easyrental.modules.organization.domain.OrganizationEntity org,
+            JsonNode kernelNode, List<AgencyEntity> localAgencies, Integer maxAgencies) {
+        UUID orgId = org.getId();
         String kernelAgencyIdText = KernelResponseSupport.textOrNull(kernelNode, "id");
         if (kernelAgencyIdText == null) {
             return Mono.empty();
@@ -266,6 +345,10 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
                 .findFirst()
                 .orElse(null);
         if (existing != null) {
+            if (Boolean.TRUE.equals(existing.getKernelSyncPending())) {
+                // Modification locale plus récente pas encore poussée : on la renvoie au lieu de l'écraser.
+                return kernelAgencyPushService.retryPending(org, existing, kernelNode);
+            }
             applyKernelAgencyFields(existing, kernelNode);
             return agencyRepository.save(existing);
         }
@@ -322,29 +405,31 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
     }
 
     private Mono<AgencyResponseDTO> toDtoWithAccountType(AgencyEntity agency) {
-        Mono<String> accountTypeMono = agency.getOrganizationId() == null
-                ? Mono.just("")
+        Mono<Optional<OrganizationEntity>> orgMono = agency.getOrganizationId() == null
+                ? Mono.just(Optional.empty())
                 : organizationRepository.findById(agency.getOrganizationId())
-                        .map(org -> org.getAccountType() == null ? "" : org.getAccountType())
-                        .defaultIfEmpty("");
+                        .map(Optional::of)
+                        .defaultIfEmpty(Optional.empty());
         Mono<com.yowyob.easyrental.modules.rating.dto.RatingStatsDTO> statsMono =
                 ratingUseCase.getStatsForTarget("AGENCY", agency.getId())
                         .onErrorReturn(new com.yowyob.easyrental.modules.rating.dto.RatingStatsDTO(
                                 0.0, 0L, java.util.Map.of()));
-        // Option B : si l'agence n'a pas d'email propre, on résout celui du manager.
-        Mono<String> managerEmailMono = (isBlank(agency.getEmail()) && agency.getManagerId() != null)
-                ? userRepository.findById(agency.getManagerId())
-                        .map(u -> u.getEmail() == null ? "" : u.getEmail())
-                        .defaultIfEmpty("")
-                : Mono.just("");
-        return Mono.zip(accountTypeMono, statsMono, managerEmailMono)
+        return Mono.zip(orgMono, statsMono)
                 .map(t -> {
-                    if (isBlank(agency.getEmail()) && !t.getT3().isEmpty()) {
-                        agency.setEmail(t.getT3());
+                    OrganizationEntity org = t.getT1().orElse(null);
+                    // Agence sans email propre : on affiche l'email de contact de l'organisation
+                    // (jamais l'email personnel du manager). Valeur d'affichage seulement, non enregistrée.
+                    if (isBlank(agency.getEmail()) && org != null && !isBlank(org.getEmail())) {
+                        agency.setEmail(org.getEmail());
                     }
+                    // Même principe pour le logo : celui de l'organisation à défaut de logo d'agence.
+                    if (isBlank(agency.getLogoUrl()) && org != null && !isBlank(org.getLogoUrl())) {
+                        agency.setLogoUrl(org.getLogoUrl());
+                    }
+                    String accountType = org == null || isBlank(org.getAccountType()) ? null : org.getAccountType();
                     return agencyMapper.toDto(
                             agency,
-                            t.getT1().isEmpty() ? null : t.getT1(),
+                            accountType,
                             t.getT2().average(),
                             t.getT2().count());
                 });
@@ -356,7 +441,13 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
 
     @Transactional
     public Mono<AgencyResponseDTO> updateAgency(UUID id, AgencyRequestDTO request) {
-        return agencyRepository.findById(Objects.requireNonNull(id))
+        return ensureCallerOwnsAgency(id).then(Mono.defer(() -> doUpdateAgency(id, request)));
+    }
+
+    private Mono<AgencyResponseDTO> doUpdateAgency(UUID id, AgencyRequestDTO request) {
+        // Mise à jour partielle : un champ absent n'est pas modifié, mais un champ envoyé doit être valide.
+        return Mono.fromRunnable(() -> AgencyRequestValidator.validate(request, false))
+            .then(Mono.defer(() -> agencyRepository.findById(Objects.requireNonNull(id))))
             .switchIfEmpty(Mono.error(new RuntimeException("Agence non trouvée avec l'ID : " + id)))
                 .flatMap(existing -> {
                     if(request.name() != null) {
@@ -369,10 +460,13 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
                         existing.setCity(request.city());
                     }
                     if(request.phone() != null) {
-                        existing.setPhone(request.phone());
+                        // Revalidé seulement s'il change : une ancienne valeur en base ne bloque pas la fiche.
+                        existing.setPhone(PhoneNumbers.normalizeUpdate(request.phone(), existing.getPhone(),
+                                PhoneNumbers.Kind.CM, PHONE_LABEL));
                     }
                     if(request.email() != null) {
-                        existing.setEmail(request.email());
+                        // Vide → aucun email propre : l'email de l'organisation est affiché à la place.
+                        existing.setEmail(hasText(request.email()) ? request.email().trim() : null);
                     }
                     if(request.description() != null) {
                         existing.setDescription(request.description());
@@ -386,10 +480,12 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
                     if(request.managerId() != null) {
                         existing.setManagerId(request.managerId());
                     }
-                    if(request.latitude() != null) {
+                    if (request.clearsLocation()) {
+                        // « Retirer la position » : effacement explicite, propagé au Kernel par l'envoi d'agence.
+                        existing.setLatitude(null);
+                        existing.setLongitude(null);
+                    } else if (request.latitude() != null && request.longitude() != null) {
                         existing.setLatitude(request.latitude());
-                    }
-                    if(request.longitude() != null) {
                         existing.setLongitude(request.longitude());
                     }
                     if(request.geofenceRadius() != null) {
@@ -419,7 +515,14 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
                     if(request.secondaryColor() != null) {
                         existing.setSecondaryColor(request.secondaryColor());
                     }
-                    return agencyRepository.save(Objects.requireNonNull(existing));
+                    boolean linkedToKernel = kernelProperties.isIntegrationEnabled()
+                            && existing.getKernelAgencyId() != null;
+                    if (linkedToKernel) {
+                        // En attente jusqu'au succès de l'envoi : la synchro ne doit pas l'écraser entre-temps.
+                        existing.setKernelSyncPending(true);
+                    }
+                    return agencyRepository.save(Objects.requireNonNull(existing))
+                            .flatMap(saved -> linkedToKernel ? pushUpdateToKernel(saved) : Mono.just(saved));
                 })
                 .doOnSuccess(updated -> eventPublisher.publishEvent(
                         new AuditEvent("UPDATE_AGENCY", "AGENCY", "Updated agency: " + updated.getName())
@@ -427,7 +530,65 @@ public class AgencyUseCaseImpl implements AgencyUseCase {
                 .map(agencyMapper::toDto);
     }
 
+    /** Envoie au Kernel la modification d'une agence liée ; un échec la laisse en attente (jamais d'erreur). */
+    private Mono<AgencyEntity> pushUpdateToKernel(AgencyEntity saved) {
+        if (saved.getOrganizationId() == null) {
+            return Mono.just(saved);
+        }
+        return organizationRepository.findById(saved.getOrganizationId())
+                .flatMap(org -> kernelAgencyPushService.pushLocalUpdate(org, saved))
+                .defaultIfEmpty(saved);
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
+    }
+
     public Mono<Void> deleteAgency(UUID id) {
+        return ensureCallerOwnsAgency(id).then(Mono.defer(() -> doDeleteAgency(id)));
+    }
+
+    /**
+     * Un compte « organisation » ne gère que les agences de SA propriété (403 sinon). Les autres rôles
+     * (personnel autorisé par RBAC, admin) sont contrôlés par {@code @PreAuthorize} sur le contrôleur.
+     * Sans contexte de sécurité (appel interne), rien à vérifier.
+     */
+    private Mono<Void> ensureCallerOwnsOrganization(UUID orgId) {
+        return organizationCaller().flatMap(user -> checkOwner(user, orgId)).then();
+    }
+
+    private Mono<Void> ensureCallerOwnsAgency(UUID agencyId) {
+        // On ne relit l'agence que pour un compte « organisation ».
+        return organizationCaller()
+                .flatMap(user -> agencyRepository.findById(Objects.requireNonNull(agencyId))
+                        .flatMap(agency -> agency.getOrganizationId() == null
+                                ? Mono.<Void>empty()
+                                : checkOwner(user, agency.getOrganizationId())))
+                .then();
+    }
+
+    /** Utilisateur connecté s'il a le rôle ORGANIZATION ; vide sinon (autre rôle ou appel interne). */
+    private Mono<UserEntity> organizationCaller() {
+        return ReactiveSecurityContextHolder.getContext()
+                .map(ctx -> Optional.ofNullable(ctx.getAuthentication()))
+                .filter(auth -> auth.isPresent() && auth.get().getAuthorities().stream()
+                        .anyMatch(a -> "ROLE_ORGANIZATION".equals(a.getAuthority())))
+                .flatMap(auth -> userRepository.findByEmail(auth.get().getName())
+                        .switchIfEmpty(Mono.error(() -> new HttpStatusException(HttpStatus.FORBIDDEN,
+                                "Accès refusé à cette organisation."))));
+    }
+
+    private Mono<Void> checkOwner(UserEntity user, UUID orgId) {
+        return organizationRepository.findById(Objects.requireNonNull(orgId))
+                .switchIfEmpty(Mono.error(() -> new HttpStatusException(HttpStatus.NOT_FOUND,
+                        "Organisation introuvable.")))
+                .flatMap(org -> user.getId() != null && user.getId().equals(org.getOwnerId())
+                        ? Mono.<Void>empty()
+                        : Mono.error(new HttpStatusException(HttpStatus.FORBIDDEN,
+                                "Vous ne pouvez gérer que les agences de votre organisation.")));
+    }
+
+    private Mono<Void> doDeleteAgency(UUID id) {
         return agencyRepository.findById(Objects.requireNonNull(id))
                 .flatMap(agency -> agencyRepository.deleteById(id)
                         .then(organizationRepository.findById(agency.getOrganizationId()))

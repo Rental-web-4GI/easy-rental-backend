@@ -1,5 +1,6 @@
 package com.yowyob.easyrental.modules.auth.dto;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import jakarta.validation.constraints.NotBlank;
 
 /**
@@ -9,7 +10,7 @@ import jakarta.validation.constraints.NotBlank;
  * @since 2026-06-26
  */
 public record MfaConfirmRequest(
-        @NotBlank String mfaToken,
+        @JsonAlias("mfaToken") @NotBlank String mfaToken,
         @NotBlank String code
 ) {
 }

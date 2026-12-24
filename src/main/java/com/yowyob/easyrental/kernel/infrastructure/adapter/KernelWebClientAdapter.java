@@ -52,6 +52,11 @@ public class KernelWebClientAdapter implements KernelHttpPort {
     }
 
     @Override
+    public Mono<JsonNode> patch(String path, Object body, KernelRequestContext context) {
+        return exchange("PATCH", path, body, context);
+    }
+
+    @Override
     public Mono<JsonNode> delete(String path, KernelRequestContext context) {
         return exchange("DELETE", path, null, context);
     }
@@ -68,9 +73,13 @@ public class KernelWebClientAdapter implements KernelHttpPort {
                 // un nouveau token, l'ancien est immédiatement invalidé → 401.
                 // On force alors un refresh + retente une seule fois avec le token frais.
                 .onErrorResume(WebClientResponseException.class, ex -> {
+                    // Jamais de repli sur le jeton applicatif pour un jeton d'espace propriétaire
+                    // (tenant surchargé) : on lirait les données du compte de service à sa place.
                     boolean retryable = ex.getStatusCode().value() == 401
                             && !context.anonymous()
-                            && context.bearerToken().isPresent();
+                            && !context.userSession()
+                            && context.bearerToken().isPresent()
+                            && context.tenantId().isEmpty();
                     if (!retryable) {
                         return Mono.error(ex);
                     }
@@ -126,11 +135,14 @@ public class KernelWebClientAdapter implements KernelHttpPort {
     private void applyHeaders(HttpHeaders headers, KernelRequestContext context) {
         headers.set("X-Client-Id", properties.getClientId());
         headers.set("X-Api-Key", properties.getApiKey());
-        headers.set("X-Tenant-Id", properties.getTenantId());
+        headers.set("X-Tenant-Id", context.tenantId().orElse(properties.getTenantId()));
         // Contexte explicitement anonyme (sign-up, login, discover-contexts) :
         // Kernel refuse ces endpoints publics si un Authorization est envoyé.
         if (context.anonymous()) {
             // no bearer, période.
+        } else if (context.userSession()) {
+            // Session utilisateur (propriétaire) : son jeton ou rien, jamais celui du compte de service.
+            context.bearerToken().ifPresent(headers::setBearerAuth);
         } else {
             context.bearerToken()
                     .or(appTokenProvider::currentToken)

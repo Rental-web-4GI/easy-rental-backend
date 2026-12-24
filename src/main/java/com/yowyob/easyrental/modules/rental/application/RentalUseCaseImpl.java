@@ -1,5 +1,6 @@
 package com.yowyob.easyrental.modules.rental.application;
 
+import com.yowyob.easyrental.modules.auth.domain.UserEntity;
 import com.yowyob.easyrental.modules.auth.domain.port.out.AuthUserPort;
 import com.yowyob.easyrental.modules.agency.mapper.AgencyMapper;
 import com.yowyob.easyrental.modules.agency.domain.port.out.AgencyRepositoryPort;
@@ -41,7 +42,9 @@ import com.yowyob.easyrental.shared.enums.NotificationReason;
 import com.yowyob.easyrental.shared.enums.NotificationResourceType;
 import com.yowyob.easyrental.shared.enums.PaymentMethod;
 import com.yowyob.easyrental.shared.enums.RentalStatus;
+import com.yowyob.easyrental.shared.enums.RentalType;
 import com.yowyob.easyrental.shared.enums.ResourceType;
+import com.yowyob.easyrental.shared.utils.PhoneNumbers;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -112,8 +115,18 @@ public class RentalUseCaseImpl implements RentalUseCase {
             });
     }
 
+    /** Libellé du champ dans les messages d'erreur de téléphone. */
+    private static final String CLIENT_PHONE_LABEL = "Téléphone du client";
+
     @Transactional
-    public Mono<RentalInitResponse> initiateRental(UUID clientId, RentalInitRequest request) {
+    public Mono<RentalInitResponse> initiateRental(UUID clientId, RentalInitRequest rawRequest) {
+        // Téléphone client : camerounais ou étranger, enregistré en E.164 (400 si invalide).
+        return Mono.fromCallable(() -> rawRequest.withClientPhone(
+                        PhoneNumbers.require(rawRequest.clientPhone(), PhoneNumbers.Kind.ANY, CLIENT_PHONE_LABEL)))
+            .flatMap(request -> initiateRentalNormalized(clientId, request));
+    }
+
+    private Mono<RentalInitResponse> initiateRentalNormalized(UUID clientId, RentalInitRequest request) {
         return validateRentalWindow(request.startDate(), request.endDate())
             .then(Mono.defer(() -> authUserPort.findById(clientId)))
             .switchIfEmpty(Mono.error(new ResourceNotFoundException("Client not found")))
@@ -130,17 +143,20 @@ public class RentalUseCaseImpl implements RentalUseCase {
                                 "Driver selection is required for this organization."));
                     }
 
-                    return Mono.zip(
+                    return requireDriverLicenseValid(request.driverId(), request.startDate(), request.endDate())
+                        .then(Mono.zip(
                         pricingService.getPricing(ResourceType.VEHICLE, request.vehicleId()),
                         hasDriverSelected
                             ? pricingService.getPricing(ResourceType.DRIVER, request.driverId())
                             : Mono.just(new PricingEntity()),
                         agencyRepository.findById(vehicle.getAgencyId())
-                    ).flatMap(tuple -> {
+                    )).flatMap(tuple -> {
                         var vehiclePrice = tuple.getT1();
                         var driverPrice = tuple.getT2();
                         var agency = tuple.getT3();
 
+                        requirePricedFor(request.rentalType(), vehiclePrice,
+                            hasDriverSelected ? driverPrice : null);
                         BigDecimal rawBase = RentalDurationCalculator.computeBaseAmount(
                             request.startDate(), request.endDate(), request.rentalType(),
                             vehiclePrice, hasDriverSelected ? driverPrice : null);
@@ -220,6 +236,7 @@ public class RentalUseCaseImpl implements RentalUseCase {
                                     .build();
                                 return rentalRepository.save(newRental);
                             }))
+                            .flatMap(saved -> rememberClientPhone(client, request.clientPhone()).thenReturn(saved))
                             .map(saved -> new RentalInitResponse(
                                 true,
                                 String.format(NotificationTemplate.RESERVATION_INIT_CLIENT.getTemplate(),
@@ -241,14 +258,149 @@ public class RentalUseCaseImpl implements RentalUseCase {
                 })));
     }
 
+    /**
+     * Réglage de l'organisation « chauffeur obligatoire » : appliqué au comptoir comme à la
+     * réservation client ({@link #initiateRental}).
+     */
+    private Mono<Void> requireDriverIfOrganizationDemands(UUID organizationId, UUID driverId) {
+        if (driverId != null || organizationId == null) {
+            return Mono.empty();
+        }
+        return organizationRepository.findById(organizationId)
+                .filter(org -> Boolean.TRUE.equals(org.getIsDriverBookingRequired()))
+                .flatMap(org -> Mono.<Void>error(new ValidationException(
+                        "Driver selection is required for this organization.")))
+                .then();
+    }
+
+    /**
+     * Permis du chauffeur assigné : refus (400) s'il est expiré ou expire avant la fin de la location.
+     * Chauffeur introuvable ou sans date d'expiration : pas de contrôle ici.
+     */
+    private Mono<Void> requireDriverLicenseValid(UUID driverId, LocalDateTime start, LocalDateTime end) {
+        if (driverId == null) {
+            return Mono.empty();
+        }
+        return Mono.defer(() -> driverService.getDriverById(driverId))
+                .flatMap(driver -> Mono.fromRunnable(() -> DrivingLicenseRules.requireValidDuring(
+                        driver.licenseExpiry(), start, end,
+                        DrivingLicenseRules.driverDescription(driver.firstname(), driver.lastname()),
+                        "Choisissez un autre chauffeur ou faites mettre à jour son permis.")))
+                .then();
+    }
+
+    /**
+     * Mémorise le téléphone du client dans son profil s'il n'en a pas encore (première réservation),
+     * pour le préremplir ensuite. Un échec n'empêche jamais la réservation.
+     */
+    private Mono<Void> rememberClientPhone(UserEntity client, String phone) {
+        if (client == null || client.getId() == null || phone == null || phone.isBlank()
+                || (client.getPhone() != null && !client.getPhone().isBlank())) {
+            return Mono.empty();
+        }
+        return Mono.defer(() -> authUserPort.savePhoneIfMissing(client.getId(), phone))
+                .doOnNext(updated -> {
+                    if (Boolean.TRUE.equals(updated)) {
+                        client.setPhone(phone);
+                    }
+                })
+                .onErrorResume(e -> {
+                    log.warn("Téléphone du client {} non mémorisé : {}", client.getId(), e.getMessage());
+                    return Mono.empty();
+                })
+                .then();
+    }
+
+    /**
+     * Tarif obligatoire pour le mode choisi (le prix à l'heure et le prix au mois sont facultatifs) :
+     * sans lui, la location serait facturée 0. Refus 400 avec un message en français.
+     *
+     * @param driverPrice tarif du chauffeur s'il est assigné, sinon {@code null}
+     */
+    static void requirePricedFor(RentalType type, PricingEntity vehiclePrice, PricingEntity driverPrice) {
+        if (!hasPositiveRate(vehiclePrice, type)) {
+            throw new ValidationException("Ce véhicule n'a pas de prix " + rentalTypeLabel(type)
+                    + " : choisissez un autre mode de location ou faites renseigner ce tarif.");
+        }
+        if (driverPrice != null && !hasPositiveRate(driverPrice, type)) {
+            throw new ValidationException("Le chauffeur choisi n'a pas de tarif " + rentalTypeLabel(type)
+                    + " : choisissez un autre chauffeur ou un autre mode de location.");
+        }
+    }
+
+    private static boolean hasPositiveRate(PricingEntity pricing, RentalType type) {
+        return RentalDurationCalculator.unitPrice(pricing, type).compareTo(BigDecimal.ZERO) > 0;
+    }
+
+    private static String rentalTypeLabel(RentalType type) {
+        return switch (type) {
+            case HOURLY -> "à l'heure";
+            case MONTHLY -> "au mois";
+            case DAILY -> "à la journée";
+        };
+    }
+
+    /** Longueur maximale du n° de pièce d'identité (CNI ou passeport). */
+    private static final int CNI_MAX_LENGTH = 50;
+    private static final int EMAIL_MAX_LENGTH = 254;
+    private static final java.util.regex.Pattern EMAIL_PATTERN =
+            java.util.regex.Pattern.compile("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$");
+
+    /**
+     * Champs client du comptoir : téléphone E.164 (obligatoire), n° de pièce d'identité obligatoire
+     * (CNI ou passeport, en majuscules, sans espaces superflus), email facultatif mais bien formé.
+     */
+    static AgencyRentalRequest normalizeCounterClient(AgencyRentalRequest raw) {
+        String phone = PhoneNumbers.require(raw.clientPhone(), PhoneNumbers.Kind.ANY, CLIENT_PHONE_LABEL);
+        String cni = raw.cniNumber() == null ? "" : raw.cniNumber().trim().replaceAll("\\s+", " ")
+                .toUpperCase(java.util.Locale.ROOT);
+        if (cni.isEmpty()) {
+            throw new ValidationException(
+                    "Numéro de pièce d'identité du client (CNI ou passeport) obligatoire.");
+        }
+        if (cni.length() > CNI_MAX_LENGTH) {
+            throw new ValidationException("Numéro de pièce d'identité trop long (" + CNI_MAX_LENGTH
+                    + " caractères au maximum).");
+        }
+        String email = raw.clientEmail() == null ? null : raw.clientEmail().trim();
+        if (email != null && email.isEmpty()) {
+            email = null;
+        }
+        if (email != null && (email.length() > EMAIL_MAX_LENGTH || !EMAIL_PATTERN.matcher(email).matches())) {
+            throw new ValidationException("Email du client invalide. Exemple : nom@exemple.com");
+        }
+        return raw.withClientContact(phone, email, cni);
+    }
+
+    /**
+     * Permis du conducteur au comptoir : celui du chauffeur assigné, sinon celui du client s'il conduit
+     * lui-même et que la date d'expiration de son permis a été saisie.
+     */
+    private Mono<Void> requireCounterDriverLicensesValid(AgencyRentalRequest request) {
+        if (request.driverId() != null) {
+            return requireDriverLicenseValid(request.driverId(), request.startDate(), request.endDate());
+        }
+        return Mono.fromRunnable(() -> DrivingLicenseRules.requireValidDuring(
+                request.clientLicenseExpiry(), request.startDate(), request.endDate(), "du client",
+                "Le client doit présenter un permis valide ou être accompagné d'un chauffeur."));
+    }
+
     // Création directe par l'agence (Walk-in) avec les nouveaux champs
     @Transactional
-    public Mono<RentalInitResponse> createAgencyRental(UUID agencyId, AgencyRentalRequest request) {
+    public Mono<RentalInitResponse> createAgencyRental(UUID agencyId, AgencyRentalRequest rawRequest) {
+        return Mono.fromCallable(() -> normalizeCounterClient(rawRequest))
+            .flatMap(request -> createAgencyRentalNormalized(agencyId, request));
+    }
+
+    private Mono<RentalInitResponse> createAgencyRentalNormalized(UUID agencyId, AgencyRentalRequest request) {
         return validateRentalWindow(request.startDate(), request.endDate())
             .then(Mono.defer(() -> vehicleRepository.findById(request.vehicleId())))
             .filter(v -> v.getAgencyId().equals(agencyId))
             .switchIfEmpty(Mono.error(new ResourceNotFoundException(
                     "Vehicle not found or does not belong to this agency")))
+            .flatMap(vehicle -> requireDriverIfOrganizationDemands(vehicle.getOrganizationId(), request.driverId())
+                    .thenReturn(vehicle))
+            .flatMap(vehicle -> requireCounterDriverLicensesValid(request).thenReturn(vehicle))
             .flatMap(vehicle -> Mono.zip(
                 pricingService.getPricing(ResourceType.VEHICLE, request.vehicleId()),
                 request.driverId() != null
@@ -260,6 +412,8 @@ public class RentalUseCaseImpl implements RentalUseCase {
                 var driverPrice = tuple.getT2();
                 var agency = tuple.getT3();
 
+                requirePricedFor(request.rentalType(), vehiclePrice,
+                    request.driverId() != null ? driverPrice : null);
                 BigDecimal baseAmount = RentalDurationCalculator.computeBaseAmount(
                     request.startDate(), request.endDate(), request.rentalType(),
                     vehiclePrice, request.driverId() != null ? driverPrice : null);

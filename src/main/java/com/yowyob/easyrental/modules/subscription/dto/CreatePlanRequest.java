@@ -6,6 +6,10 @@ import jakarta.validation.constraints.PositiveOrZero;
 
 import java.math.BigDecimal;
 
+/**
+ * Création d'un plan (admin). Les anciennes options {@code has_geofencing} et {@code has_chat}, contrôlées
+ * nulle part, ne sont plus lues (une clé inconnue est ignorée par Jackson).
+ */
 public record CreatePlanRequest(
         @NotBlank String name,
         String description,
@@ -15,7 +19,5 @@ public record CreatePlanRequest(
         @PositiveOrZero Integer maxDrivers,
         @PositiveOrZero Integer maxAgencies,
         @PositiveOrZero Integer maxUsers,
-        Boolean hasGeofencing,
-        Boolean hasChat,
         String targetType
 ) {}

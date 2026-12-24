@@ -29,8 +29,20 @@ public class SubscriptionPlanEntity implements Persistable<UUID> {
     private Integer maxDrivers;
     private Integer maxAgencies;
     private Integer maxUsers;
+    /**
+     * Option obsolète : aucune règle ne la contrôle (pas de géorepérage dans l'application). Colonne gardée
+     * (pas de migration), mais jamais exposée ni modifiable par l'API.
+     */
+    @Deprecated
+    @JsonIgnore
     @Builder.Default
     private Boolean hasGeofencing = false;
+    /**
+     * Option obsolète : le chat de support est ouvert à tous les plans, rien ne la contrôle. Colonne gardée
+     * (pas de migration), mais jamais exposée ni modifiable par l'API.
+     */
+    @Deprecated
+    @JsonIgnore
     @Builder.Default
     private Boolean hasChat = false;
     // Target audience: COMPANY (multi-agences) or FREELANCE (individual)
