@@ -95,6 +95,12 @@ public class OrganizationEntity implements Persistable<UUID> {
     @Builder.Default
     private String governanceStatus = "APPROVED";
 
+    /** Autorisation d'application donnée à Rental dans le Kernel : null (jamais), GRANTED, REVOKED. */
+    private String kernelAppGrantStatus;
+    private LocalDateTime kernelAppGrantedAt;
+    /** Permissions accordées à Rental, séparées par des virgules. */
+    private String kernelAppGrantPermissions;
+
     // Freelance (individual) vs Company account
     @Builder.Default
     private String accountType = "COMPANY";
