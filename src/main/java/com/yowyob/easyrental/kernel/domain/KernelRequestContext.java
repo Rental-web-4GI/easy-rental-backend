@@ -11,7 +11,7 @@ import java.util.UUID;
  * @author Easy Rental Team
  * @since 2026-06-26
  */
-@Builder
+@Builder(toBuilder = true)
 public record KernelRequestContext(
         Optional<String> bearerToken,
         Optional<UUID> organizationId,
