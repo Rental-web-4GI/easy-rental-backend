@@ -49,6 +49,18 @@ public class KernelClientProperties {
     /** Portail Yowyob (lien de secours quand le Kernel refuse une création par l'API). */
     private String portalUrl = "https://dev.yowyob.com";
     private int fileUploadTimeoutMs = 300000;
+    /**
+     * Autorisations d'application (application grants) : chaque entreprise autorise Rental une fois,
+     * puis Rental appelle le Kernel avec sa seule clé ({@code X-Client-Id}/{@code X-Api-Key}) et
+     * l'espace de l'entreprise ({@code X-Tenant-Id}/{@code X-Organization-Id}), sans Authorization.
+     * Le compte de service ({@code service-account-*}) n'est alors plus utilisé.
+     */
+    private boolean appGrantsEnabled = false;
+    /**
+     * Adresse PUBLIQUE du Kernel (vue du navigateur), pour les photos ({@code /api/public/files/...}).
+     * Distincte de {@code baseUrl} : sur le serveur, le backend joint le Kernel par l'adresse interne.
+     */
+    private String publicBaseUrl = "https://kernel-core-dev.yowyob.com/kernel-api";
     private int fileUploadMaxBytes = 16 * 1024 * 1024;
 
     /** URL effective du Kernel : {@code baseUrlOverride} si renseignée, sinon {@code baseUrl}. */
@@ -64,6 +76,12 @@ public class KernelClientProperties {
     /** Clé effective : {@code apiKeyOverride} si renseignée, sinon {@code apiKey}. */
     public String getApiKey() {
         return apiKeyOverride != null && !apiKeyOverride.isBlank() ? apiKeyOverride : apiKey;
+    }
+
+    /** {@code publicBaseUrl} sans « / » final (repli sur l'URL effective si vide). */
+    public String resolvedPublicBaseUrl() {
+        String value = publicBaseUrl != null && !publicBaseUrl.isBlank() ? publicBaseUrl : getBaseUrl();
+        return value.endsWith("/") ? value.substring(0, value.length() - 1) : value;
     }
 
     public String resolvedJwksUri() {

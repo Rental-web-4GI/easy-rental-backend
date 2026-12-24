@@ -57,7 +57,10 @@ import java.util.concurrent.atomic.AtomicReference;
  * Si le refresh token est refusé (400/401), la session est effacée et le provider passe
  * en {@link Status#MFA_REQUIRED} sans redemander de code.
  *
- * <p>Rien ne part vers le Kernel si {@code kernel.integration-enabled=false}.
+ * <p>Rien ne part vers le Kernel si {@code kernel.integration-enabled=false}, ni en mode
+ * autorisations d'application ({@code kernel.app-grants-enabled=true}) : Rental appelle alors le
+ * Kernel avec sa seule clé, le compte de service ne se connecte jamais (aucun discover/select,
+ * aucun email MFA) et {@link #currentToken()} / {@link #freshToken()} renvoient vide.
  * Aucun jeton n'est jamais logué.</p>
  */
 @Service
@@ -145,6 +148,9 @@ public class KernelAppTokenProvider {
 
     /** Accès non bloquant : jeton en cache s'il n'est pas expiré. */
     public Optional<String> currentToken() {
+        if (appGrantsMode()) {
+            return Optional.empty();
+        }
         return validToken(Duration.ZERO);
     }
 
@@ -156,7 +162,7 @@ public class KernelAppTokenProvider {
      * et l'appelant bascule sur son repli local.
      */
     public Mono<Optional<String>> freshToken() {
-        if (!kernelProperties.isIntegrationEnabled()) {
+        if (!kernelProperties.isIntegrationEnabled() || appGrantsMode()) {
             return Mono.just(Optional.empty());
         }
         Optional<String> cached = validToken(FRESH_MARGIN);
@@ -177,7 +183,7 @@ public class KernelAppTokenProvider {
 
     /** État courant, sans jeton. */
     public SessionState getState() {
-        Status effective = kernelProperties.isIntegrationEnabled() ? status : Status.DISABLED;
+        Status effective = kernelProperties.isIntegrationEnabled() && !appGrantsMode() ? status : Status.DISABLED;
         return new SessionState(effective, contextId, accessExpiresAt, refreshExpiresAt,
                 mfaToken != null, mfaPendingSince, lastError);
     }
@@ -251,7 +257,7 @@ public class KernelAppTokenProvider {
 
     @PostConstruct
     void bootstrap() {
-        if (!kernelProperties.isIntegrationEnabled()) {
+        if (!kernelProperties.isIntegrationEnabled() || appGrantsMode()) {
             status = Status.DISABLED;
             return;
         }
@@ -266,7 +272,7 @@ public class KernelAppTokenProvider {
      * discover/select (qui peut envoyer un email MFA).
      */
     Mono<Void> initialize() {
-        if (!kernelProperties.isIntegrationEnabled()) {
+        if (!kernelProperties.isIntegrationEnabled() || appGrantsMode()) {
             status = Status.DISABLED;
             return Mono.empty();
         }
@@ -298,7 +304,7 @@ public class KernelAppTokenProvider {
     /** Toutes les minutes : renouvelle le jeton avant son expiration (jamais de discover/select). */
     @Scheduled(fixedDelay = 60_000L, initialDelay = 60_000L)
     void scheduledRefresh() {
-        if (!kernelProperties.isIntegrationEnabled()) {
+        if (!kernelProperties.isIntegrationEnabled() || appGrantsMode()) {
             return;
         }
         scheduledTick()
@@ -308,7 +314,7 @@ public class KernelAppTokenProvider {
     }
 
     Mono<Void> scheduledTick() {
-        if (!kernelProperties.isIntegrationEnabled()) {
+        if (!kernelProperties.isIntegrationEnabled() || appGrantsMode()) {
             return Mono.empty();
         }
         Status current = status;
@@ -626,7 +632,17 @@ public class KernelAppTokenProvider {
             return Optional.of(new ValidationException(
                     "KERNEL_DISABLED: l'intégration Kernel est désactivée (kernel.integration-enabled=false)."));
         }
+        if (appGrantsMode()) {
+            return Optional.of(new ValidationException(
+                    "KERNEL_APP_GRANTS: Rental utilise les autorisations d'application des entreprises ; "
+                            + "le compte de service n'est plus utilisé (kernel.app-grants-enabled=true)."));
+        }
         return Optional.empty();
+    }
+
+    /** Mode autorisations d'application : le compte de service ne se connecte jamais. */
+    private boolean appGrantsMode() {
+        return kernelProperties.isAppGrantsEnabled();
     }
 
     private boolean credentialsConfigured() {

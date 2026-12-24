@@ -1,6 +1,8 @@
 package com.yowyob.easyrental.kernel.infrastructure.adapter;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.MissingNode;
 import com.yowyob.easyrental.kernel.config.KernelClientProperties;
 import com.yowyob.easyrental.kernel.domain.KernelRequestContext;
@@ -28,6 +30,8 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class KernelAuthAdapter {
 
+    private static final ObjectMapper JSON = new ObjectMapper();
+
     private final WebClient kernelWebClient;
     private final KernelClientProperties properties;
     private final KernelHttpPort kernelHttpPort;
@@ -38,7 +42,7 @@ public class KernelAuthAdapter {
                 .headers(this::applyMachineHeaders)
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(Map.of("principal", principal, "password", password))
-                .exchangeToMono(response -> response.bodyToMono(JsonNode.class)
+                .exchangeToMono(response -> readJsonBody(response)
                         .flatMap(body -> KernelResponseSupport.unwrapData(body)
                                 .map(data -> {
                                     KernelLoginResult result = toLoginResult(data);
@@ -156,6 +160,40 @@ public class KernelAuthAdapter {
                 });
     }
 
+    /**
+     * Lit le corps d'une réponse Kernel comme JSON, quel que soit son {@code Content-Type} (le Kernel
+     * ou son proxy peut renvoyer une page d'erreur {@code text/plain} ou HTML). Corps JSON : renvoyé
+     * tel quel, le traitement existant (unwrapData, codes d'erreur Kernel) s'applique. Corps illisible,
+     * ou vide / non JSON objet sur un statut non-2xx : {@code KERNEL_UNAVAILABLE}. Corps vide sur 2xx :
+     * {@link Mono#empty()}, comme le décodage JSON direct. Le corps n'apparaît jamais dans le message.
+     */
+    static Mono<JsonNode> readJsonBody(ClientResponse response) {
+        int status = response.statusCode().value();
+        boolean success = status >= 200 && status < 300;
+        return response.bodyToMono(String.class)
+                .defaultIfEmpty("")
+                .flatMap(raw -> {
+                    if (raw.isBlank()) {
+                        return success ? Mono.<JsonNode>empty() : Mono.error(kernelUnavailable(status));
+                    }
+                    JsonNode body;
+                    try {
+                        body = JSON.readTree(raw);
+                    } catch (JsonProcessingException ex) {
+                        return Mono.error(kernelUnavailable(status));
+                    }
+                    if (body == null || (!success && !body.isContainerNode())) {
+                        return Mono.error(kernelUnavailable(status));
+                    }
+                    return Mono.just(body);
+                });
+    }
+
+    private static ValidationException kernelUnavailable(int status) {
+        return new ValidationException("KERNEL_UNAVAILABLE: Le serveur Yowyob ne répond pas correctement (HTTP "
+                + status + "). Réessayez dans un instant.");
+    }
+
     private static String resolveAccessToken(JsonNode data) {
         String token = KernelResponseSupport.textOrNull(data, "accessToken");
         if (token == null) {
@@ -187,7 +225,7 @@ public class KernelAuthAdapter {
                 .headers(headers -> applyMachineHeaders(headers, tenantId))
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(Map.of("mfaToken", mfaToken, "code", code))
-                .exchangeToMono(response -> response.bodyToMono(JsonNode.class)
+                .exchangeToMono(response -> readJsonBody(response)
                         .flatMap(KernelResponseSupport::unwrapData)
                         .map(data -> {
                             KernelLoginResult result = toLoginResult(data);
@@ -244,7 +282,7 @@ public class KernelAuthAdapter {
                 })
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(Map.of())
-                .exchangeToMono(response -> response.bodyToMono(JsonNode.class)
+                .exchangeToMono(response -> readJsonBody(response)
                         .flatMap(KernelResponseSupport::unwrapData));
     }
 
@@ -257,7 +295,7 @@ public class KernelAuthAdapter {
                 })
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(Map.of("verificationToken", verificationToken))
-                .exchangeToMono(response -> response.bodyToMono(JsonNode.class)
+                .exchangeToMono(response -> readJsonBody(response)
                         .flatMap(KernelResponseSupport::unwrapData));
     }
 

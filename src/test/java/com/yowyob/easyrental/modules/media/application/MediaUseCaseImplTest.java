@@ -176,6 +176,8 @@ class MediaUseCaseImplTest {
                         "photo.jpg");
 
         when(kernelProperties.isIntegrationEnabled()).thenReturn(true);
+        when(kernelProperties.getClientId()).thenReturn("client-test");
+        when(kernelProperties.getApiKey()).thenReturn("key-test");
         when(kernelFileAdapter.upload(eq(filePart), any(KernelRequestContext.class)))
                 .thenReturn(Mono.just(kernelResult));
         when(userRepository.findByEmail("client@test.com")).thenReturn(Mono.just(user));
@@ -195,7 +197,42 @@ class MediaUseCaseImplTest {
                 .block();
 
         assertNotNull(result);
-        assertEquals("https://kernel-core.yowyob.com/api/files/file-uuid-123/content", result.getFileUrl());
+        // Fichier privé du Kernel : servi par le proxy interne.
+        assertEquals("http://localhost:8080/api/media/kernel-file/file-uuid-123", result.getFileUrl());
+    }
+
+    @Test
+    void uploadFile_autorisationsApplication_stockeLAdressePubliqueDuKernel() throws Exception {
+        Path tempDir = Files.createTempDirectory("upload-kernel-grants");
+        ReflectionTestUtils.setField(mediaUseCase, "uploadDir", tempDir.toString());
+        ReflectionTestUtils.setField(mediaUseCase, "baseUrl", "http://localhost:8080");
+
+        UserEntity user = UserEntity.builder().id(UUID.randomUUID()).email("owner@test.com")
+                .role("ORGANIZATION").lastname("Owner").build();
+        FilePart filePart = mock(FilePart.class);
+        HttpHeaders partHeaders = new HttpHeaders();
+        partHeaders.setContentType(MediaType.IMAGE_PNG);
+        when(filePart.filename()).thenReturn("car.png");
+        when(filePart.headers()).thenReturn(partHeaders);
+        String publicUrl = "https://kernel.public/kernel-api/api/public/files/t-1/f-1";
+
+        when(kernelProperties.isIntegrationEnabled()).thenReturn(true);
+        when(kernelProperties.isAppGrantsEnabled()).thenReturn(true);
+        when(kernelProperties.getClientId()).thenReturn("client-test");
+        when(kernelProperties.getApiKey()).thenReturn("key-test");
+        when(kernelFileAdapter.upload(eq(filePart), any(KernelRequestContext.class)))
+                .thenReturn(Mono.just(new KernelFileAdapter.KernelFileResult("f-1", publicUrl, "car.png")));
+        when(userRepository.findByEmail("owner@test.com")).thenReturn(Mono.just(user));
+        when(mediaRepository.save(any(MediaEntity.class))).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
+
+        MediaEntity result = mediaUseCase.uploadFile(filePart)
+                .contextWrite(ReactiveSecurityContextHolder.withAuthentication(
+                        new UsernamePasswordAuthenticationToken("owner@test.com", null)))
+                .contextWrite(ctx -> KernelContextHolder.withContext(ctx, KernelRequestContext.empty()))
+                .block();
+
+        assertNotNull(result);
+        assertEquals(publicUrl, result.getFileUrl());
     }
 
     @Test
@@ -216,6 +253,8 @@ class MediaUseCaseImplTest {
         when(filePart.transferTo(any(Path.class))).thenReturn(Mono.empty());
 
         when(kernelProperties.isIntegrationEnabled()).thenReturn(true);
+        when(kernelProperties.getClientId()).thenReturn("client-test");
+        when(kernelProperties.getApiKey()).thenReturn("key-test");
         when(kernelFileAdapter.upload(any(), any())).thenReturn(Mono.error(new RuntimeException("Timeout")));
         when(userRepository.findByEmail("client@test.com")).thenReturn(Mono.just(user));
         when(mediaRepository.save(any(MediaEntity.class))).thenAnswer(inv -> Mono.just(inv.getArgument(0)));
