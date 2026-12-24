@@ -84,4 +84,23 @@ class VehicleRequestValidatorTest {
         assertThatThrownBy(() -> VehicleRequestValidator.validate(negativeMileage, false))
                 .hasMessageContaining("kilométrage");
     }
+
+    @Test
+    void acceptsUpToEightPhotosAndRejectsMore() {
+        String[] eight = new String[VehicleRequestValidator.MAX_IMAGES];
+        java.util.Arrays.fill(eight, "/uploads/photo.jpg");
+        VehicleRequestDTO withEight = new VehicleRequestDTO(
+                UUID.randomUUID(), UUID.randomUUID(), "LT-1", null, "Toyota", "Yaris",
+                null, 5, 0.0, null, null, null, null, null, null, null, null, eight, null, null);
+        assertThatCode(() -> VehicleRequestValidator.validate(withEight, false)).doesNotThrowAnyException();
+
+        String[] nine = java.util.Arrays.copyOf(eight, VehicleRequestValidator.MAX_IMAGES + 1);
+        nine[VehicleRequestValidator.MAX_IMAGES] = "/uploads/photo9.jpg";
+        VehicleRequestDTO withNine = new VehicleRequestDTO(
+                UUID.randomUUID(), UUID.randomUUID(), "LT-1", null, "Toyota", "Yaris",
+                null, 5, 0.0, null, null, null, null, null, null, null, null, nine, null, null);
+        assertThatThrownBy(() -> VehicleRequestValidator.validate(withNine, false))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("8 photos");
+    }
 }

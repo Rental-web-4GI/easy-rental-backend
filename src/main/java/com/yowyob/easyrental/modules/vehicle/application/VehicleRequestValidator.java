@@ -19,6 +19,8 @@ final class VehicleRequestValidator {
     static final BigDecimal MAX_PRICE_PER_DAY = BigDecimal.valueOf(5_000_000);
     static final BigDecimal MAX_PRICE_PER_HOUR = BigDecimal.valueOf(500_000);
     private static final int MAX_PLACES = 99;
+    /** Photos par véhicule : même limite que le formulaire (VehicleFormModal, MAX_VEHICLE_PHOTOS). */
+    static final int MAX_IMAGES = 8;
     private static final int MAX_NAME_LENGTH = 100;
     private static final int MAX_PLATE_LENGTH = 50;
     private static final int MAX_COLOR_LENGTH = 50;
@@ -62,6 +64,9 @@ final class VehicleRequestValidator {
                 throw new ValidationException("L'année de production doit être comprise entre "
                         + MIN_PRODUCTION_YEAR + " et " + maxYear + ".");
             }
+        }
+        if (request.images() != null && request.images().length > MAX_IMAGES) {
+            throw new ValidationException("Un véhicule a au maximum " + MAX_IMAGES + " photos.");
         }
         if (creation) {
             validatePrices(request.pricePerDay(), request.pricePerHour());
