@@ -41,15 +41,17 @@ services:
 
       JWT_SECRET: "${EASYRENTAL_JWT_SECRET:?EASYRENTAL_JWT_SECRET requis dans .env}"
 
-      # Noyau : client dédié easy-rental-backend, clé dans .env
+      # Noyau : application cliente propre à Rental. Identifiant et clé dans .env
+      # (KERNEL_CLIENT_ID_OVERRIDE / KERNEL_API_KEY_OVERRIDE) ; aucune clé dans le dépôt.
       KERNEL_INTEGRATION_ENABLED: "true"
       KERNEL_BASE_URL_OVERRIDE: "http://kernel-core-kernel-layer-1:8080"
-      KERNEL_CLIENT_ID: "${KERNEL_CLIENT_ID:-easy-rental-backend}"
-      KERNEL_API_KEY: "${KERNEL_API_KEY:-}"
+      KERNEL_CLIENT_ID_OVERRIDE: "${KERNEL_CLIENT_ID_OVERRIDE:?KERNEL_CLIENT_ID_OVERRIDE requis dans .env}"
+      KERNEL_API_KEY_OVERRIDE: "${KERNEL_API_KEY_OVERRIDE:?KERNEL_API_KEY_OVERRIDE requis dans .env}"
       KERNEL_TENANT_ID: "${KERNEL_TENANT_ID:-11111111-1111-1111-1111-111111111111}"
-      # Jeton applicatif : compte machine à créer, JAMAIS platform-admin. Vide = fonction coupée.
-      KERNEL_ADMIN_USERNAME: "${KERNEL_ADMIN_USERNAME:-}"
-      KERNEL_ADMIN_PASSWORD: "${KERNEL_ADMIN_PASSWORD:-}"
+      # Jeton applicatif : compte de service Rental (compte machine), JAMAIS platform-admin.
+      # Vide = fonctions qui en dépendent coupées.
+      KERNEL_SERVICE_ACCOUNT_USERNAME: "${KERNEL_SERVICE_ACCOUNT_USERNAME:-}"
+      KERNEL_SERVICE_ACCOUNT_PASSWORD: "${KERNEL_SERVICE_ACCOUNT_PASSWORD:-}"
 
       SUPPORT_CONSOLE_URL: "https://${DOMAINE:?}/admin"
       SUPPORT_HELP_URL: "https://${DOMAINE:?}/help"
