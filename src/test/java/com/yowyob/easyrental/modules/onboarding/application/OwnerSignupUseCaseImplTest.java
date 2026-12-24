@@ -126,6 +126,38 @@ class OwnerSignupUseCaseImplTest {
     }
 
     @Test
+    void inscriptionEnAttente_renvoyeeAuKernelEtUtilisateurMisAJour() {
+        java.util.UUID pendingId = java.util.UUID.randomUUID();
+        UserEntity pending = UserEntity.builder().id(pendingId).email("a@gmail.com").role("ORGANIZATION").build();
+        when(userRepository.findByEmail("a@gmail.com")).thenReturn(Mono.just(pending));
+        when(kernelPort.signUp(any())).thenReturn(Mono.just(new SignUpResult("ali.ba", "a@gmail.com",
+                "ali.ba@yowyob.com", "EMAIL_VERIFICATION_REQUIRED", java.util.UUID.randomUUID().toString())));
+
+        StepVerifier.create(useCase.signup(new OwnerSignupRequest("Ali", "Ba", "a@gmail.com", PASSWORD, null)))
+                .expectNextCount(1)
+                .verifyComplete();
+        ArgumentCaptor<UserEntity> saved = ArgumentCaptor.forClass(UserEntity.class);
+        verify(userRepository).save(saved.capture());
+        assertThat(saved.getValue().getId()).isEqualTo(pendingId);
+        assertThat(saved.getValue().isNew()).isFalse();
+        assertThat(saved.getValue().getKernelUserId()).isNotNull();
+    }
+
+    @Test
+    void inscriptionEnAttente_kernel409_messageVerifierEmail() {
+        UserEntity pending = UserEntity.builder().id(java.util.UUID.randomUUID()).email("a@gmail.com")
+                .role("ORGANIZATION").build();
+        when(userRepository.findByEmail("a@gmail.com")).thenReturn(Mono.just(pending));
+        when(kernelPort.signUp(any())).thenReturn(Mono.error(new KernelCallException("SIGN_UP", 409, "USER_EXISTS")));
+
+        StepVerifier.create(useCase.signup(new OwnerSignupRequest("Ali", "Ba", "a@gmail.com", PASSWORD, null)))
+                .expectErrorMatches(ex -> ex instanceof HttpStatusException h && h.getStatus() == HttpStatus.CONFLICT
+                        && ex.getMessage().contains("email de vérification"))
+                .verify();
+        verify(userRepository, never()).save(any());
+    }
+
+    @Test
     void kernel409_409SansUtilisateurLocal() {
         when(userRepository.findByEmail("a@gmail.com")).thenReturn(Mono.empty());
         when(kernelPort.signUp(any())).thenReturn(Mono.error(new KernelCallException("SIGN_UP", 409, "USER_EXISTS")));

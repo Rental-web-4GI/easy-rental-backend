@@ -61,18 +61,37 @@ public class OwnerSignupUseCaseImpl implements OwnerSignupUseCase {
         String firstName = request.firstName().trim();
         String lastName = request.lastName().trim();
         return userRepository.findByEmail(email)
-                .flatMap(existing -> Mono.<OwnerSignupResponse>error(OnboardingErrors.of(HttpStatus.CONFLICT,
-                        "Un compte existe déjà avec cet email. Connectez-vous.")))
-                .switchIfEmpty(Mono.defer(() -> {
-                    String suggested = KernelUsernameGenerator.sanitize(firstName + "." + lastName);
-                    SignUpCommand command = new SignUpCommand(firstName, lastName, suggested, email,
-                            request.password());
-                    return kernelPort.signUp(command)
-                            .flatMap(result -> saveLocalOwner(email, firstName, lastName, kind, result, suggested)
-                                    .thenReturn(toResponse(result, suggested)))
-                            .onErrorResume(KernelCallException.class,
-                                    ex -> onSignUpFailure(ex, email, firstName, lastName, kind, suggested));
-                }));
+                .flatMap(existing -> isPendingKernelSignup(existing)
+                        ? signUpOnKernel(existing, email, firstName, lastName, kind, request.password())
+                        : Mono.<OwnerSignupResponse>error(OnboardingErrors.of(HttpStatus.CONFLICT,
+                                "Un compte existe déjà avec cet email. Connectez-vous.")))
+                .switchIfEmpty(Mono.defer(
+                        () -> signUpOnKernel(null, email, firstName, lastName, kind, request.password())));
+    }
+
+    /**
+     * Inscription restée en attente : le Kernel n'avait pas répondu à temps (utilisateur local créé
+     * sans identifiant Kernel, sans mot de passe local, sans organisation). On renvoie alors la demande
+     * au Kernel au lieu de bloquer l'email : soit il crée le compte, soit il répond 409 (compte déjà
+     * créé, email de vérification à valider).
+     */
+    static boolean isPendingKernelSignup(UserEntity user) {
+        return user != null
+                && "ORGANIZATION".equals(user.getRole())
+                && user.getKernelUserId() == null
+                && user.getPassword() == null
+                && user.getOrganizationId() == null;
+    }
+
+    private Mono<OwnerSignupResponse> signUpOnKernel(UserEntity pending, String email, String firstName,
+                                                     String lastName, OwnerKind kind, String password) {
+        String suggested = KernelUsernameGenerator.sanitize(firstName + "." + lastName);
+        SignUpCommand command = new SignUpCommand(firstName, lastName, suggested, email, password);
+        return kernelPort.signUp(command)
+                .flatMap(result -> saveLocalOwner(pending, email, firstName, lastName, kind, result, suggested)
+                        .thenReturn(toResponse(result, suggested)))
+                .onErrorResume(KernelCallException.class,
+                        ex -> onSignUpFailure(ex, pending, email, firstName, lastName, kind, suggested));
     }
 
     /**
@@ -108,10 +127,10 @@ public class OwnerSignupUseCaseImpl implements OwnerSignupUseCase {
         return upper && lower && digit && symbol;
     }
 
-    private Mono<UserEntity> saveLocalOwner(String email, String firstName, String lastName, OwnerKind kind,
-                                            SignUpResult result, String suggestedUsername) {
+    private Mono<UserEntity> saveLocalOwner(UserEntity pending, String email, String firstName, String lastName,
+                                            OwnerKind kind, SignUpResult result, String suggestedUsername) {
         UserEntity user = UserEntity.builder()
-                .id(UUID.randomUUID())
+                .id(pending != null ? pending.getId() : UUID.randomUUID())
                 .email(email)
                 .firstname(firstName)
                 .lastname(lastName)
@@ -120,8 +139,8 @@ public class OwnerSignupUseCaseImpl implements OwnerSignupUseCase {
                 .kernelUserId(result != null ? parseUuid(result.kernelUserId()) : null)
                 .kernelPrincipal(result != null && result.username() != null ? result.username() : suggestedUsername)
                 .accountType(kind.accountType())
-                .hiredAt(LocalDateTime.now())
-                .isNewRecord(true)
+                .hiredAt(pending != null && pending.getHiredAt() != null ? pending.getHiredAt() : LocalDateTime.now())
+                .isNewRecord(pending == null)
                 .build();
         return userRepository.save(Objects.requireNonNull(user))
                 .doOnNext(saved -> log.info("[owner-signup] propriétaire {} inscrit ({}), vérification email requise",
@@ -134,15 +153,23 @@ public class OwnerSignupUseCaseImpl implements OwnerSignupUseCase {
         return new OwnerSignupResponse(username, result.yowyobEmail(), status);
     }
 
-    private Mono<OwnerSignupResponse> onSignUpFailure(KernelCallException ex, String email, String firstName,
-                                                      String lastName, OwnerKind kind, String suggested) {
+    private Mono<OwnerSignupResponse> onSignUpFailure(KernelCallException ex, UserEntity pending, String email,
+                                                      String firstName, String lastName, OwnerKind kind,
+                                                      String suggested) {
         if (ex.isTimeout()) {
             // Le Kernel a pu créer le compte sans répondre à temps (envoi d'email) : l'utilisateur local
             // est créé pour que la connexion après vérification arrive bien sur l'assistant propriétaire.
-            return saveLocalOwner(email, firstName, lastName, kind, null, suggested)
+            return saveLocalOwner(pending, email, firstName, lastName, kind, null, suggested)
                     .then(Mono.error(OnboardingErrors.of(HttpStatus.GATEWAY_TIMEOUT,
                             "L'inscription prend plus de temps que prévu. Si vous recevez l'email de "
                                     + "vérification, cliquez sur le lien puis connectez-vous ; sinon réessayez.")));
+        }
+        if (pending != null && ex.httpStatus() == 409) {
+            // Le premier envoi avait bien créé le compte Kernel : il ne reste qu'à valider l'email.
+            return Mono.error(OnboardingErrors.of(HttpStatus.CONFLICT,
+                    "Votre compte Yowyob est déjà créé. Ouvrez l'email de vérification envoyé par Yowyob "
+                            + "(pensez aux spams), cliquez sur le lien, puis connectez-vous avec cet email "
+                            + "et votre mot de passe."));
         }
         return Mono.error(OnboardingErrors.map(ex, Map.of(
                 409, "Un compte Yowyob existe déjà avec cet email. Connectez-vous ou utilisez un autre email.",
